@@ -71,7 +71,8 @@ alias ...='cd ../..'
 alias g='git'
 alias gs='git status -sb'
 alias gl='git log --oneline --graph --decorate -20'
-# update everything: xbps, flatpak (user + system), opencode
+alias d='docker'
+# update everything: xbps, flatpak (user + system), pi
 update() {
   emulate -L zsh
   local rc=0
@@ -87,9 +88,9 @@ update() {
     fi
   fi
 
-  if command -v opencode >/dev/null 2>&1; then
-    print -P "%F{#478061}::%f opencode"
-    opencode upgrade || rc=1
+  if command -v pi >/dev/null 2>&1; then
+    print -P "%F{#478061}::%f pi"
+    pi update || rc=1
   fi
 
   if (( rc )); then
@@ -273,7 +274,8 @@ __vd_precmd() {
 
   # --- build left + right, right-align the right segment to the terminal --
   local disp=$(print -P '%~')
-  local plain_left="${USER}:(${disp})"
+  # use the hostname (not the username) for the left prompt segment
+  local plain_left="${HOST}:(${disp})"
 
   local plain_right="| time: ${dur:-0ms}"
   [[ -n $gp ]] && plain_right+=" git: ${gp}"
@@ -286,7 +288,7 @@ __vd_precmd() {
   local right="${VD_DIM}|${VD_RST} ${VD_GRAY}time:${VD_RST} ${VD_GREEN}${dur:-0ms}${VD_RST}"
   [[ -n $gc ]] && right+=" ${VD_GRAY}git:${VD_RST} ${gc}"
 
-  PROMPT="${VD_GREEN}${USER}${VD_RST}${VD_DIM}:(${VD_FG}${disp}${VD_DIM})${VD_RST}${__vd_pad}${right}"$'\n'$'%F{#478061}%(!.#.$) %f'
+  PROMPT="${VD_GREEN}${HOST}${VD_RST}${VD_DIM}:(${VD_FG}${disp}${VD_DIM})${VD_RST}${__vd_pad}${right}"$'\n'$'%F{#478061}%(!.#.$) %f'
   RPROMPT=''
 }
 

@@ -11,6 +11,7 @@
     "yellow": "okhsl(38 65% 55%)",
     "violet": "okhsl(285 45% 55%)",
     "cyan": "okhsl(170 40% 50%)",
+    "borderMuted": "okhsl(215 5% 35%)",
     "cyanBg": "okhsl(170 30% 18%)",
     "greenBg": "okhsl(160 40% 16%)",
     "blueBg": "okhsl(215 30% 20%)",
