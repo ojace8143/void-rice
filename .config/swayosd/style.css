@@ -1,8 +1,5 @@
 window {
-  background-color: rgba(26, 26, 26, 0.96);
-  border: 1px solid #478061;
   border-radius: 999px;
-  color: #c9d1cf;
   font-family: "JetBrainsMono Nerd Font Mono";
   font-size: 12px;
   padding: 4px 12px;
@@ -30,14 +27,12 @@ progressbar {
 
 trough {
   min-height: inherit;
-  background: #2a2a2a;
   border: none;
   border-radius: 999px;
 }
 
 progress {
   min-height: inherit;
-  background: #478061;
   border: none;
   border-radius: 999px;
 }
@@ -49,7 +44,6 @@ segmentedprogress {
 
 segment {
   min-height: inherit;
-  background: #2a2a2a;
   border-radius: 999px;
   margin-left: 4px;
 }
@@ -58,6 +52,19 @@ segment:first-child {
   margin-left: 0;
 }
 
+/* >>> rice-theme:swayosd >>> */
+window {
+  background-color: rgba(26, 26, 26, 0.96);
+  border: 1px solid #478061;
+  color: #c9d1cf;
+}
+
+trough,
+segment {
+  background: #2a2a2a;
+}
+
+progress,
 segment.active {
   background: #478061;
 }
@@ -65,3 +72,4 @@ segment.active {
 label {
   color: #c9d1cf;
 }
+/* <<< rice-theme:swayosd <<< */

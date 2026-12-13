@@ -15,24 +15,24 @@ local function hl(group, opts)
   vim.api.nvim_set_hl(0, group, opts)
 end
 
-local bg0 = "#1b1f23"
-local bg1 = "#23282d"
-local bg2 = "#2a3036"
-local fg = "#c9d1cf"
-local muted = "#505a63"
-local green = "#478061"
-local green_br = "#6fae86"
-local red = "#c46a6a"
-local red_br = "#d98a8a"
-local yellow = "#d8b26b"
-local yellow_br = "#e6c88a"
-local blue = "#6f9fd1"
-local blue_br = "#8fb8e0"
-local magenta = "#b184c9"
-local magenta_br = "#c79ed6"
-local cyan = "#68b0a8"
-local cyan_br = "#84c6bf"
-local white = "#f0f4f2"
+local bg0 = "#{{BG}}"
+local bg1 = "#{{BG1}}"
+local bg2 = "#{{BG2}}"
+local fg = "#{{FG}}"
+local muted = "#{{BORDER}}"
+local green = "#{{PRIMARY}}"
+local green_br = "#{{PRIMARY_BRIGHT}}"
+local red = "#{{ERROR}}"
+local red_br = "#{{ERROR_BRIGHT}}"
+local yellow = "#{{ACCENT}}"
+local yellow_br = "#{{ACCENT_BRIGHT}}"
+local blue = "#{{INFO}}"
+local blue_br = "#{{INFO_BRIGHT}}"
+local magenta = "#{{CLAY}}"
+local magenta_br = "#{{CLAY_BRIGHT}}"
+local cyan = "#{{SECONDARY}}"
+local cyan_br = "#{{SECONDARY_BRIGHT}}"
+local white = "#{{FG_BRIGHT}}"
 
 -- editor UI
 hl("Normal", { fg = fg, bg = bg0 })
@@ -66,8 +66,8 @@ hl("PmenuKindSel", { fg = bg0, bg = green })
 hl("PmenuExtra", { fg = muted, bg = bg1 })
 hl("PmenuSbar", { bg = bg1 })
 hl("PmenuThumb", { bg = bg2 })
-hl("Visual", { bg = "#33463d" })
-hl("VisualNOS", { bg = "#33463d" })
+hl("Visual", { bg = "#{{VISUAL_BG}}" })
+hl("VisualNOS", { bg = "#{{VISUAL_BG}}" })
 hl("Search", { fg = bg0, bg = green })
 hl("IncSearch", { fg = bg0, bg = yellow })
 hl("CurSearch", { fg = bg0, bg = yellow })
@@ -116,9 +116,9 @@ hl("LspSignatureActiveParameter", { fg = yellow, bold = true })
 hl("LspCodeLens", { fg = muted })
 
 -- diff
-hl("DiffAdd", { fg = green_br, bg = "#1e2b24" })
-hl("DiffChange", { fg = blue_br, bg = "#1e2530" })
-hl("DiffDelete", { fg = red, bg = "#2b1e1e" })
+hl("DiffAdd", { fg = green_br, bg = "#{{DIFF_ADD_BG}}" })
+hl("DiffChange", { fg = blue_br, bg = "#{{DIFF_CHANGE_BG}}" })
+hl("DiffDelete", { fg = red, bg = "#{{DIFF_DEL_BG}}" })
 hl("DiffText", { fg = bg0, bg = blue })
 
 -- classic syntax

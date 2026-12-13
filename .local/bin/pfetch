@@ -1478,24 +1478,27 @@ main() {
     # Generic color list.
     # Disable warning about unused variables.
     # shellcheck disable=2034
-    # void-dark palette (single source of truth: ~/.colors).
+    # Generated palette: `rice theme` writes ~/.config/rice/pfetch-colors.sh.
     # truecolor sequences so the art/palette render on-scheme in any
     # terminal, not only ones with a themed ANSI palette.
     {
-        c1=$(printf '\033[38;2;196;106;106m')  # ANSI_RED     #c46a6a
-        c2=$(printf '\033[38;2;71;128;97m')    # ANSI_GREEN   #478061
-        c3=$(printf '\033[38;2;216;178;107m')   # ANSI_YELLOW  #d8b26b
-        c4=$(printf '\033[38;2;111;159;209m')   # ANSI_BLUE    #6f9fd1
-        c5=$(printf '\033[38;2;177;132;201m')   # ANSI_MAGENTA #b184c9
-        c6=$(printf '\033[38;2;104;176;168m')   # ANSI_CYAN    #68b0a8
-        c7=$(printf '\033[38;2;201;209;207m')   # ANSI_WHITE   #c9d1cf
-        c8=$(printf '\033[38;2;240;244;242m')   # ANSI_BWHITE  #f0f4f2
+        if [ -r "$HOME/.config/rice/pfetch-colors.sh" ]; then
+            . "$HOME/.config/rice/pfetch-colors.sh"
+        else
+            # Fallback: the original void-dark palette.
+            c1=$(printf '\033[38;2;196;106;106m')  # ANSI_RED     #c46a6a
+            c2=$(printf '\033[38;2;71;128;97m')    # ANSI_GREEN   #478061
+            c3=$(printf '\033[38;2;216;178;107m')   # ANSI_YELLOW  #d8b26b
+            c4=$(printf '\033[38;2;111;159;209m')   # ANSI_BLUE    #6f9fd1
+            c5=$(printf '\033[38;2;177;132;201m')   # ANSI_MAGENTA #b184c9
+            c6=$(printf '\033[38;2;104;176;168m')   # ANSI_CYAN    #68b0a8
+            c7=$(printf '\033[38;2;201;209;207m')   # ANSI_WHITE   #c9d1cf
+            c8=$(printf '\033[38;2;240;244;242m')   # ANSI_BWHITE  #f0f4f2
 
-        # text colours: labels = VD_GRAY (bold), data = VD_FG,
-        # title = VD_GREEN_BR. override with full escape sequences.
-        PF_LABEL=${PF_LABEL:-$(printf '\033[38;2;139;148;158;1m')}
-        PF_DATA=${PF_DATA:-$(printf '\033[38;2;201;209;207m')}
-        PF_TITLE=${PF_TITLE:-$(printf '\033[38;2;111;174;134m')}
+            PF_LABEL=${PF_LABEL:-$(printf '\033[38;2;139;148;158;1m')}
+            PF_DATA=${PF_DATA:-$(printf '\033[38;2;201;209;207m')}
+            PF_TITLE=${PF_TITLE:-$(printf '\033[38;2;111;174;134m')}
+        fi
     }
 
     # Avoid text-wrapping from wrecking the program output.

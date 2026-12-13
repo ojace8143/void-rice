@@ -1,0 +1,1124 @@
+#!/usr/bin/env bash
+# rice — theme switcher for the void-rice desktop.
+#
+# Usage:
+#   rice theme list
+#   rice theme current
+#   rice theme select
+#   rice theme woodland
+#   rice theme woodland --no-reload
+#   rice theme preview woodland
+#   rice theme check
+#   rice theme render woodland --out /tmp/rice-render
+#   rice theme rollback
+#   rice theme reload
+#   rice theme init my-theme
+#
+# A theme is a palette (themes/<name>/theme.conf). Every app reads a stable
+# "rice" artifact, so switching rewrites artifact contents rather than app
+# configuration keys. See README.md for the full behavior.
+
+set -euo pipefail
+
+###############################################################################
+# constants and paths
+###############################################################################
+
+SCRIPT_PATH=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s\n' "${BASH_SOURCE[0]}")
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
+
+HOME_DIR=${HOME:?HOME is not set}
+CONFIG_DIR="${RICE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME_DIR/.config}/rice}"
+STATE_DIR="${RICE_STATE_DIR:-${XDG_STATE_HOME:-$HOME_DIR/.local/state}/rice}"
+CACHE_DIR="${RICE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME_DIR/.cache}/rice}"
+ACTIVE_DIR="$CONFIG_DIR/active"
+USER_THEMES="$CONFIG_DIR/themes"
+DEFAULT_THEME="${RICE_DEFAULT_THEME:-void-dark}"
+
+# Repo checkout mode: `.local/bin/rice` next to themes/ and templates/.
+# Installed mode: setup.sh copies themes/templates to ~/.config/rice/builtin.
+if [ -n "${RICE_BUILTIN_DIR:-}" ]; then
+    BUILTIN_DIR=$RICE_BUILTIN_DIR
+elif [ -d "$SCRIPT_DIR/../../themes" ] && [ -d "$SCRIPT_DIR/../../templates" ]; then
+    BUILTIN_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+else
+    BUILTIN_DIR="$CONFIG_DIR/builtin"
+fi
+
+TEMPLATES_DIR="$BUILTIN_DIR/templates"
+THEME_FILE=
+STAGING=
+BACKUP_DIR=
+NEW_FILES=()
+INSTALLED=()
+ARTIFACT_DESTS=()
+ARTIFACT_STAGED=()
+REGION_JOBS=()
+
+LOADED_FILE=
+declare -gA THEME=()
+declare -gA THEME_R=()
+declare -gA THEME_G=()
+declare -gA THEME_B=()
+THEME_KEYS=()
+
+REQUIRED_ROLES=(
+    BG BG1 BG2 BG3 SURFACE SURFACE2 FG FG_BRIGHT MUTED DIM BORDER
+    PRIMARY PRIMARY_BRIGHT SECONDARY SECONDARY_BRIGHT ACCENT ACCENT_BRIGHT
+    WARNING WARNING_BRIGHT ERROR ERROR_BRIGHT INFO INFO_BRIGHT CLAY CLAY_BRIGHT
+    UI_ACCENT UI_ACCENT_BRIGHT
+    CURSOR SELECTION_BG SELECTION_FG URGENT BATT_WARNING BATT_CHARGING
+    AUTOSUGGEST DIFF_ADD_BG DIFF_DEL_BG DIFF_ADD_BG2 DIFF_DEL_BG2
+    DIFF_CHANGE_BG VISUAL_BG SHADOW ROOT DROP SPLIT MAXIMIZE SCRATCHPAD
+    GLOBAL OVERLAY
+    BAR_BG BAR_FG BAR_MUTED BAR_HOVER_BG BAR_HOVER_FG BAR_ACTIVE_BG
+    BAR_ACTIVE_FG BAR_URGENT_BG BAR_URGENT_FG
+    BUTTON LIGHT MIDLIGHT DARK SHADOW_DARK TOOLTIP_TEXT QT_BRIGHT
+    PRIMARY_DIM PLACEHOLDER
+    ANSI_BLACK ANSI_RED ANSI_GREEN ANSI_YELLOW ANSI_BLUE ANSI_MAGENTA
+    ANSI_CYAN ANSI_WHITE ANSI_BBLACK ANSI_BRED ANSI_BGREEN ANSI_BYELLOW
+    ANSI_BBLUE ANSI_BMAGENTA ANSI_BCYAN ANSI_BWHITE
+)
+
+# Human-readable app list for `rice theme check`.
+RELOAD_APPS=(fuzzel fzf waybar dunstctl mmsg swayosd-server bat nvim opencode)
+
+###############################################################################
+# small output helpers
+###############################################################################
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    C_RESET=$'\033[0m'
+    C_OK=$'\033[38;2;111;174;134m'
+    C_WARN=$'\033[38;2;216;178;107m'
+    C_ERR=$'\033[38;2;196;106;106m'
+    C_DIM=$'\033[38;2;139;148;158m'
+else
+    C_RESET= C_OK= C_WARN= C_ERR= C_DIM=
+fi
+
+say() { printf '%s\n' "$*"; }
+ok() { printf '%s✓%s %s\n' "$C_OK" "$C_RESET" "$*"; }
+warn() { printf '%s!%s %s\n' "$C_WARN" "$C_RESET" "$*" >&2; }
+err() { printf '%s✗%s %s\n' "$C_ERR" "$C_RESET" "$*" >&2; }
+dim() { printf '%s%s%s\n' "$C_DIM" "$*" "$C_RESET"; }
+
+die() { err "$*"; exit 1; }
+die_code() { local code=$1; shift; err "$*"; exit "$code"; }
+
+###############################################################################
+# usage
+###############################################################################
+
+usage() {
+    cat <<'EOF'
+rice — theme switcher for the void-rice desktop
+
+Usage:
+  rice theme list [--json]
+  rice theme current [--json]
+  rice theme select
+  rice theme <name> [--no-reload] [--force] [--dry-run]
+  rice theme apply [<name>] [--no-reload] [--force] [--dry-run]
+  rice theme preview <name>
+  rice theme check [--strict]
+  rice theme render <name> [--out DIR]
+  rice theme reload
+  rice theme rollback
+  rice theme init <name>
+
+Examples:
+  rice theme woodland
+  rice theme void-dark --no-reload
+  rice theme select
+  rice theme preview woodland
+  rice theme check
+
+Themes live in ~/.config/rice/themes (user) and
+~/.config/rice/builtin/themes (installed). In a repo checkout,
+themes/ and templates/ next to .local/bin are used directly.
+EOF
+}
+
+usage_theme() { usage; }
+
+###############################################################################
+# theme discovery and parsing
+###############################################################################
+
+listThemes() {
+    local d name
+    {
+        if [ -d "$USER_THEMES" ]; then
+            for d in "$USER_THEMES"/*; do
+                [ -d "$d" ] || continue
+                name=$(basename "$d")
+                [ -f "$d/theme.conf" ] && printf '%s\n' "$name"
+            done
+        fi
+        if [ -d "$BUILTIN_DIR/themes" ]; then
+            for d in "$BUILTIN_DIR/themes"/*; do
+                [ -d "$d" ] || continue
+                name=$(basename "$d")
+                [ -f "$d/theme.conf" ] && printf '%s\n' "$name"
+            done
+        fi
+    } | LC_ALL=C sort -u
+}
+
+findTheme() {
+    local name=$1
+    if [ -f "$USER_THEMES/$name/theme.conf" ]; then
+        printf '%s\n' "$USER_THEMES/$name/theme.conf"
+    elif [ -f "$BUILTIN_DIR/themes/$name/theme.conf" ]; then
+        printf '%s\n' "$BUILTIN_DIR/themes/$name/theme.conf"
+    else
+        return 1
+    fi
+}
+
+themeMeta() {
+    local file=$1 key=$2
+    awk -v k="$key" '
+        $1 == k {
+            sub(/^[^[:space:]]+[[:space:]]+/, "")
+            print
+            exit
+        }
+    ' "$file"
+}
+
+activeTheme() {
+    if [ -r "$STATE_DIR/current" ]; then
+        head -n 1 "$STATE_DIR/current"
+    fi
+}
+
+loadTheme() {
+    local file=$1 line key value r g b
+    LOADED_FILE=$file
+    THEME=()
+    THEME_R=()
+    THEME_G=()
+    THEME_B=()
+    THEME_KEYS=()
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            '' | '#'*) continue ;;
+        esac
+        if [[ "$line" =~ ^([A-Z0-9_]+)[[:space:]]+(.*)$ ]]; then
+            key=${BASH_REMATCH[1]}
+            value=${BASH_REMATCH[2]}
+            value=${value%"${value##*[![:space:]]}"}
+            if [ "$key" = WALLPAPER ]; then
+                value=${value/#\~/$HOME_DIR}
+            fi
+            THEME[$key]=$value
+            THEME_KEYS+=("$key")
+        fi
+    done < "$file"
+
+    for key in "${THEME_KEYS[@]}"; do
+        case "${THEME[$key]}" in
+            \#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+            *) continue ;;
+        esac
+        r=$((16#${THEME[$key]:1:2}))
+        g=$((16#${THEME[$key]:3:2}))
+        b=$((16#${THEME[$key]:5:2}))
+        THEME_R[$key]=$r
+        THEME_G[$key]=$g
+        THEME_B[$key]=$b
+    done
+}
+
+validateTheme() {
+    local key value errors=0
+    for key in "${REQUIRED_ROLES[@]}"; do
+        if [ -z "${THEME[$key]:-}" ]; then
+            err "missing role: $key"
+            errors=$((errors + 1))
+            continue
+        fi
+        value=${THEME[$key]}
+        if [[ ! "$value" =~ ^\#[0-9a-fA-F]{6}$ ]]; then
+            err "invalid color for $key: $value (expected #RRGGBB)"
+            errors=$((errors + 1))
+        fi
+    done
+    [ "$errors" -eq 0 ]
+}
+
+###############################################################################
+# rendering
+###############################################################################
+
+renderFile() {
+    local src=$1 dest=$2 line key value
+    [ -r "$src" ] || die "template not found: $src"
+    mkdir -p "$(dirname "$dest")"
+    : > "$dest"
+    while IFS= read -r line || [ -n "$line" ]; do
+        for key in "${THEME_KEYS[@]}"; do
+            # Palette values keep their leading '#'; templates decide where it goes.
+            value=${THEME[$key]#\#}
+            if [[ "$line" == *"{{$key}}"* ]]; then
+                line=${line//\{\{$key\}\}/$value}
+            fi
+            if [ -n "${THEME_R[$key]:-}" ]; then
+                if [[ "$line" == *"{{${key}_R}}"* ]]; then
+                    line=${line//\{\{${key}_R\}\}/${THEME_R[$key]}}
+                fi
+                if [[ "$line" == *"{{${key}_G}}"* ]]; then
+                    line=${line//\{\{${key}_G\}\}/${THEME_G[$key]}}
+                fi
+                if [[ "$line" == *"{{${key}_B}}"* ]]; then
+                    line=${line//\{\{${key}_B\}\}/${THEME_B[$key]}}
+                fi
+            fi
+        done
+        if [[ "$line" == *'{{'* ]]; then
+            die "unresolved token in $(basename "$src"): $line"
+        fi
+        printf '%s\n' "$line"
+    done < "$src" > "$dest.tmp"
+    mv -f "$dest.tmp" "$dest"
+}
+
+stageArtifact() {
+    local template=$1 dest=$2 idx
+    idx=${#ARTIFACT_DESTS[@]}
+    renderFile "$TEMPLATES_DIR/$template" "$STAGING/artifact.$idx"
+    ARTIFACT_DESTS+=("$dest")
+    ARTIFACT_STAGED+=("$STAGING/artifact.$idx")
+}
+
+stageRegion() {
+    local file=$1 region=$2 template=$3 idx
+    idx=${#REGION_JOBS[@]}
+    renderFile "$TEMPLATES_DIR/$template" "$STAGING/region.$idx"
+    REGION_JOBS+=("$file|$region|$STAGING/region.$idx")
+}
+
+stageColors() {
+    # Builds ~/.colors: the active theme's full roles, then fixed VD_* (void-dark)
+    # and WD_* (Woodland) alias blocks, each rendered from its own palette.
+    local active_file=$LOADED_FILE idx combined pair name prefix
+    idx=${#ARTIFACT_DESTS[@]}
+    combined="$STAGING/colors.combined.$idx"
+    renderFile "$TEMPLATES_DIR/colors.conf" "$combined"
+    for pair in void-dark:VD woodland:WD; do
+        name=${pair%%:*}
+        prefix=${pair#*:}
+        loadTheme "$(findTheme "$name")" || die_code 2 "missing theme: $name"
+        THEME_KEYS+=(PREFIX)
+        THEME[PREFIX]=$prefix
+        renderFile "$TEMPLATES_DIR/colors-aliases.conf" "$STAGING/colors.$prefix"
+        {
+            printf '\n# --- %s palette (fixed names: %s_*) ---\n' "$name" "$prefix"
+            cat "$STAGING/colors.$prefix"
+        } >> "$combined"
+    done
+    loadTheme "$active_file"
+    ARTIFACT_DESTS+=("$HOME_DIR/.colors")
+    ARTIFACT_STAGED+=("$combined")
+}
+
+stageTheme() {
+    mkdir -p "$STAGING"
+    ARTIFACT_DESTS=()
+    ARTIFACT_STAGED=()
+    REGION_JOBS=()
+
+    stageColors
+    stageArtifact foot-colors.ini "$ACTIVE_DIR/foot-colors.ini"
+    stageArtifact fuzzel-colors.ini "$ACTIVE_DIR/fuzzel-colors.ini"
+    stageArtifact waybar-colors.css "$HOME_DIR/.config/waybar/rice-colors.css"
+    stageArtifact dunstrc "$HOME_DIR/.config/dunst/dunstrc"
+    stageArtifact swaylock.conf "$HOME_DIR/.config/swaylock/config"
+    stageArtifact btop.theme "$HOME_DIR/.config/btop/themes/rice.theme"
+    stageArtifact bat.tmTheme "$HOME_DIR/.config/bat/themes/rice.tmTheme"
+    stageArtifact nvim-rice.lua "$HOME_DIR/.config/nvim/colors/rice.lua"
+    stageArtifact opencode-rice.json "$HOME_DIR/.config/opencode/themes/rice.json"
+    stageArtifact qt-rice.conf "$HOME_DIR/.config/qt5ct/colors/rice.conf"
+    stageArtifact qt-rice.conf "$HOME_DIR/.config/qt6ct/colors/rice.conf"
+    stageArtifact chromium-manifest.json "$HOME_DIR/.local/share/chromium-themes/rice/manifest.json"
+    stageArtifact theme.zsh "$CONFIG_DIR/theme.zsh"
+    stageArtifact pfetch-colors.sh "$CONFIG_DIR/pfetch-colors.sh"
+    stageArtifact wallpaper.txt "$ACTIVE_DIR/wallpaper"
+    stageArtifact pi-rice.json "$HOME_DIR/.pi/agent/themes/rice.json"
+
+    stageRegion "$HOME_DIR/.config/swayosd/style.css" swayosd swayosd-overrides.css
+    stageRegion "$HOME_DIR/.config/mango/config.conf" mango-shadows mango-shadows
+    stageRegion "$HOME_DIR/.config/mango/config.conf" mango-colors mango-colors
+}
+
+###############################################################################
+# backups and installation
+###############################################################################
+
+backupPath() {
+    local path=$1 rel
+    rel=${path#"$HOME_DIR"/}
+    mkdir -p "$BACKUP_DIR/$(dirname "$rel")"
+    cp -a "$path" "$BACKUP_DIR/$rel"
+}
+
+installFile() {
+    local src=$1 dest=$2 tmp
+    mkdir -p "$(dirname "$dest")" || return 1
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        backupPath "$dest" || return 1
+    else
+        NEW_FILES+=("$dest")
+    fi
+    tmp="$dest.rice-tmp.$$"
+    if ! cp "$src" "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    chmod 644 "$tmp" 2>/dev/null || true
+    if ! mv -f "$tmp" "$dest"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    INSTALLED+=("$dest")
+    return 0
+}
+
+regionMarkers() {
+    local file=$1 region=$2
+    case "$file" in
+        *.css)
+            printf '/* >>> rice-theme:%s >>> */\n/* <<< rice-theme:%s <<< */\n' "$region" "$region"
+            ;;
+        *)
+            printf '# >>> rice-theme:%s >>>\n# <<< rice-theme:%s <<<\n' "$region" "$region"
+            ;;
+    esac
+}
+
+replaceRegion() {
+    local file=$1 region=$2 replacement=$3 style_file=${4:-$1}
+    local start end
+    start=$(regionMarkers "$style_file" "$region" | sed -n '1p')
+    end=$(regionMarkers "$style_file" "$region" | sed -n '2p')
+    [ -f "$file" ] || return 1
+    grep -qF -- "$start" "$file" || return 1
+    grep -qF -- "$end" "$file" || return 1
+    awk -v start="$start" -v end="$end" -v repl="$replacement" '
+        $0 == start {
+            print
+            while ((getline line < repl) > 0) print line
+            close(repl)
+            skipping = 1
+            next
+        }
+        $0 == end {
+            skipping = 0
+            print
+            next
+        }
+        !skipping { print }
+    ' "$file" > "$file.rice-tmp" || return 1
+    mv -f "$file.rice-tmp" "$file"
+}
+
+installRegionTarget() {
+    local file=$1
+    shift
+    local work pair region staged
+    [ -f "$file" ] || return 1
+    work="$STAGING/merged.$$.$RANDOM"
+    cp -L "$file" "$work" || return 1
+    for pair in "$@"; do
+        region=${pair%%|*}
+        staged=${pair#*|}
+        if ! replaceRegion "$work" "$region" "$staged" "$file"; then
+            rm -f "$work"
+            err "missing marker 'rice-theme:$region' in $file"
+            return 1
+        fi
+    done
+    if ! installFile "$work" "$file"; then
+        rm -f "$work"
+        return 1
+    fi
+    rm -f "$work"
+    return 0
+}
+
+installStaged() {
+    local i file pair pairs
+    for i in "${!ARTIFACT_DESTS[@]}"; do
+        if ! installFile "${ARTIFACT_STAGED[$i]}" "${ARTIFACT_DESTS[$i]}"; then
+            restoreBackup
+            die_code 4 "failed to write ${ARTIFACT_DESTS[$i]}"
+        fi
+    done
+
+    i=0
+    while [ "$i" -lt "${#REGION_JOBS[@]}" ]; do
+        file=${REGION_JOBS[$i]%%|*}
+        pairs=()
+        while [ "$i" -lt "${#REGION_JOBS[@]}" ] && [ "${REGION_JOBS[$i]%%|*}" = "$file" ]; do
+            pair=${REGION_JOBS[$i]#*|}
+            pairs+=("$pair")
+            i=$((i + 1))
+        done
+        if ! installRegionTarget "$file" "${pairs[@]}"; then
+            restoreBackup
+            die_code 4 "failed to update $file"
+        fi
+    done
+}
+
+restoreBackup() {
+    local path rel
+    [ -n "$BACKUP_DIR" ] || return 0
+    for path in "${INSTALLED[@]}"; do
+        rel=${path#"$HOME_DIR"/}
+        if [ -e "$BACKUP_DIR/$rel" ] || [ -L "$BACKUP_DIR/$rel" ]; then
+            rm -f "$path"
+            mkdir -p "$(dirname "$path")"
+            cp -a "$BACKUP_DIR/$rel" "$path" 2>/dev/null || true
+        else
+            rm -f "$path"
+        fi
+    done
+    for path in "${NEW_FILES[@]}"; do
+        rm -f "$path"
+    done
+    INSTALLED=()
+    NEW_FILES=()
+}
+
+artifactsPresent() {
+    local dest
+    for dest in "${ARTIFACT_DESTS[@]}"; do
+        [ -e "$dest" ] || return 1
+    done
+    return 0
+}
+
+###############################################################################
+# state and locking
+###############################################################################
+
+preflightRegions() {
+    local job file region start end bad=0
+    for job in "${REGION_JOBS[@]}"; do
+        file=${job%%|*}
+        region=${job#*|}
+        region=${region%%|*}
+        if [ ! -f "$file" ]; then
+            err "region target missing: ${file#"$HOME_DIR"/}"
+            bad=1
+            continue
+        fi
+        start=$(regionMarkers "$file" "$region" | sed -n '1p')
+        end=$(regionMarkers "$file" "$region" | sed -n '2p')
+        if ! grep -qF -- "$start" "$file" || ! grep -qF -- "$end" "$file"; then
+            err "${file#"$HOME_DIR"/} has no 'rice-theme:$region' markers"
+            dim "  add the markers around the $region lines (see README themes section)"
+            bad=1
+        fi
+    done
+    [ "$bad" -eq 0 ] || die_code 4 "preflight failed; nothing was written"
+}
+
+acquireLock() {
+    mkdir -p "$STATE_DIR"
+    exec 9>"$STATE_DIR/lock"
+    if command -v flock >/dev/null 2>&1; then
+        flock -n 9 || die_code 4 "another rice theme operation is running"
+    fi
+}
+
+releaseLock() {
+    # Close the lock fd so long-lived children never inherit it.
+    exec 9>&- 2>/dev/null || true
+}
+
+writeState() {
+    local name=$1 previous
+    mkdir -p "$STATE_DIR"
+    previous=$(activeTheme || true)
+    if [ -n "$previous" ] && [ "$previous" != "$name" ]; then
+        printf '%s\n' "$previous" > "$STATE_DIR/previous"
+    fi
+    printf '%s\n' "$name" > "$STATE_DIR/current"
+    date -Iseconds > "$STATE_DIR/last-applied" 2>/dev/null || date > "$STATE_DIR/last-applied"
+}
+
+###############################################################################
+# reloads
+###############################################################################
+
+ensurePiSettings() {
+    # Fill in pi's theme setting with "rice" only when none is set. An existing
+    # choice (for example "system") is left alone.
+    local settings="$HOME_DIR/.pi/agent/settings.json" tmp
+    [ -f "$settings" ] || return 0
+    if [ -z "${BACKUP_DIR:-}" ]; then
+        BACKUP_DIR="$STATE_DIR/backups/$(date +%Y%m%d-%H%M%S)-pi-$$"
+        mkdir -p "$BACKUP_DIR"
+    fi
+    command -v jq >/dev/null 2>&1 || { warn "jq not found; pi theme setting not changed"; return 0; }
+    # Never overwrite a theme the user chose; only fill in a missing value.
+    if [ "$(jq -r '.theme // empty' "$settings" 2>/dev/null)" != "" ]; then
+        return 0
+    fi
+    mkdir -p "$BACKUP_DIR/.pi/agent"
+    cp -a "$settings" "$BACKUP_DIR/.pi/agent/settings.json"
+    tmp="$settings.rice-tmp.$$"
+    if jq '.theme = "rice"' "$settings" > "$tmp"; then
+        mv -f "$tmp" "$settings"
+        ok "pi theme setting was empty -> rice"
+    else
+        rm -f "$tmp"
+        warn "could not update pi settings; set \"theme\": \"rice\" by hand"
+    fi
+}
+
+reloadAll() {
+    local reloaded=() skipped=()
+    local wall=
+
+    wall=$(cat "$ACTIVE_DIR/wallpaper" 2>/dev/null || true)
+    if [ -n "$wall" ] && [ -f "$wall" ] && command -v swaybg >/dev/null 2>&1; then
+        pkill -x swaybg >/dev/null 2>&1 || true
+        sleep 0.2
+        setsid -f swaybg -i "$wall" 9>&- >/dev/null 2>&1 || true
+        reloaded+=("wallpaper")
+    elif [ -n "$wall" ]; then
+        warn "wallpaper not found: $wall"
+    fi
+
+    if command -v waybar >/dev/null 2>&1 && pgrep -x waybar >/dev/null 2>&1; then
+        if pkill -USR2 -x waybar >/dev/null 2>&1; then
+            reloaded+=("waybar")
+        else
+            skipped+=("waybar")
+        fi
+    fi
+    if command -v dunstctl >/dev/null 2>&1 && pgrep -x dunst >/dev/null 2>&1; then
+        if dunstctl reload >/dev/null 2>&1; then
+            reloaded+=("dunst")
+        else
+            skipped+=("dunst")
+        fi
+    fi
+    if command -v mmsg >/dev/null 2>&1 && pgrep -x mango >/dev/null 2>&1; then
+        if mmsg dispatch reload_config >/dev/null 2>&1; then
+            reloaded+=("mango")
+        else
+            skipped+=("mango")
+        fi
+    fi
+    if command -v swayosd-server >/dev/null 2>&1 && pgrep -x swayosd-server >/dev/null 2>&1; then
+        pkill -x swayosd-server >/dev/null 2>&1 || true
+        sleep 0.2
+        if command -v setsid >/dev/null 2>&1; then
+            setsid -f swayosd-server 9>&- >/dev/null 2>&1 || skipped+=("swayosd")
+        else
+            nohup swayosd-server 9>&- >/dev/null 2>&1 &
+        fi
+        reloaded+=("swayosd")
+    fi
+    if command -v bat >/dev/null 2>&1; then
+        if bat cache --build >/dev/null 2>&1; then
+            reloaded+=("bat-cache")
+        else
+            skipped+=("bat-cache")
+        fi
+    fi
+    if [ -n "${NVIM:-}" ] && command -v nvim >/dev/null 2>&1; then
+        if nvim --server "$NVIM" --remote-send ':colorscheme rice<CR>' >/dev/null 2>&1; then
+            reloaded+=("nvim[$NVIM]")
+        else
+            skipped+=("nvim[$NVIM]")
+        fi
+    fi
+
+    [ "${#reloaded[@]}" -gt 0 ] && ok "reloaded: ${reloaded[*]}"
+    [ "${#skipped[@]}" -gt 0 ] && warn "could not reload: ${skipped[*]}"
+    return 0
+}
+
+printHints() {
+    dim "  foot/fuzzel/swaylock: new windows and prompts use the new palette"
+    dim "  btop/opencode: restart to pick up the palette"
+    dim "  this zsh: source ~/.config/rice/theme.zsh (new shells do it automatically)"
+    if [ -d "$HOME_DIR/.local/share/chromium-themes/rice" ]; then
+        dim "  chromium: reload the unpacked Rice theme in chrome://extensions"
+    fi
+}
+
+###############################################################################
+# palette checks and preview
+###############################################################################
+
+contrastRatio() {
+    awk -v a="$1" -v b="$2" '
+        function lin(v) {
+            v /= 255
+            return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ^ 2.4
+        }
+        function hex2dec(h, i, n, c) {
+            n = 0
+            h = tolower(h)
+            for (i = 1; i <= length(h); i++) {
+                c = index("0123456789abcdef", substr(h, i, 1)) - 1
+                if (c < 0) return 0
+                n = n * 16 + c
+            }
+            return n
+        }
+        function lum(h) {
+            return 0.2126 * lin(hex2dec(substr(h, 2, 2))) + \
+                   0.7152 * lin(hex2dec(substr(h, 4, 2))) + \
+                   0.0722 * lin(hex2dec(substr(h, 6, 2)))
+        }
+        BEGIN {
+            la = lum(a); lb = lum(b)
+            hi = la > lb ? la : lb
+            lo = la > lb ? lb : la
+            printf "%.2f\n", (hi + 0.05) / (lo + 0.05)
+        }
+    ' 2>/dev/null || printf '?'
+}
+
+checkContrast() {
+    local strict=${1:-0} ratio
+    local failures=0
+
+    ratio=$(contrastRatio "${THEME[BG]}" "${THEME[FG]}")
+    if [ "$ratio" != "?" ] && awk -v r="$ratio" 'BEGIN { exit !(r < 4.5) }'; then
+        warn "contrast: FG on BG is ${ratio}:1 (below 4.5)"
+        failures=$((failures + 1))
+    fi
+    ratio=$(contrastRatio "${THEME[BG]}" "${THEME[MUTED]}")
+    if [ "$ratio" != "?" ] && awk -v r="$ratio" 'BEGIN { exit !(r < 3.0) }'; then
+        warn "contrast: MUTED on BG is ${ratio}:1 (below 3.0)"
+        failures=$((failures + 1))
+    fi
+    ratio=$(contrastRatio "${THEME[BG]}" "${THEME[PRIMARY]}")
+    if [ "$ratio" != "?" ] && awk -v r="$ratio" 'BEGIN { exit !(r < 3.0) }'; then
+        warn "contrast: PRIMARY on BG is ${ratio}:1 (below 3.0)"
+        failures=$((failures + 1))
+    fi
+    if [ "$strict" -eq 1 ] && [ "$failures" -gt 0 ]; then
+        return 1
+    fi
+    return 0
+}
+
+swatch() {
+    local key=$1 label=$2 hex=${THEME[$1]}
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+        printf '\033[48;2;%d;%d;%dm      \033[0m  %-18s %s %s\n' \
+            "${THEME_R[$key]}" "${THEME_G[$key]}" "${THEME_B[$key]}" "$label" "$key" "$hex"
+    else
+        printf '  %-18s %s %s\n' "$label" "$key" "$hex"
+    fi
+}
+
+previewTheme() {
+    local name=$1 file
+    file=$(findTheme "$name") || die_code 2 "unknown theme: $name"
+    loadTheme "$file"
+    validateTheme || die_code 3 "theme '$name' is invalid"
+
+    printf '%s%s%s — %s\n' "$C_OK" "${THEME[TITLE]:-$name}" "$C_RESET" "${THEME[DESCRIPTION]:-}"
+    say ""
+    swatch BG "background"
+    swatch SURFACE "surface"
+    swatch SURFACE2 "surface 2"
+    swatch FG "foreground"
+    swatch MUTED "muted text"
+    swatch PRIMARY "primary"
+    swatch SECONDARY "secondary"
+    swatch ACCENT "accent"
+    swatch BORDER "border"
+    swatch ERROR "alert"
+    say ""
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+        printf '\033[48;2;%d;%d;%dm\033[38;2;%d;%d;%dm  The quick brown fox jumps over the lazy dog  \033[0m\n' \
+            "${THEME_R[BG]}" "${THEME_G[BG]}" "${THEME_B[BG]}" \
+            "${THEME_R[FG]}" "${THEME_G[FG]}" "${THEME_B[FG]}"
+        printf '\033[48;2;%d;%d;%dm\033[38;2;%d;%d;%dm  selection: mixed moss and parchment                \033[0m\n' \
+            "${THEME_R[SELECTION_BG]}" "${THEME_G[SELECTION_BG]}" "${THEME_B[SELECTION_BG]}" \
+            "${THEME_R[SELECTION_FG]}" "${THEME_G[SELECTION_FG]}" "${THEME_B[SELECTION_FG]}"
+    fi
+    say ""
+    say "ANSI 0-15:"
+    local k
+    for k in ANSI_BLACK ANSI_RED ANSI_GREEN ANSI_YELLOW ANSI_BLUE ANSI_MAGENTA ANSI_CYAN ANSI_WHITE \
+        ANSI_BBLACK ANSI_BRED ANSI_BGREEN ANSI_BYELLOW ANSI_BBLUE ANSI_BMAGENTA ANSI_BCYAN ANSI_BWHITE; do
+        if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+            printf '\033[48;2;%d;%d;%dm   \033[0m' \
+                "${THEME_R[$k]}" "${THEME_G[$k]}" "${THEME_B[$k]}"
+        else
+            printf '%s ' "${THEME[$k]}"
+        fi
+    done
+    say ""
+    say ""
+    checkContrast 0 || true
+}
+
+###############################################################################
+# commands
+###############################################################################
+
+cmdList() {
+    local json=0 arg name title desc current marker first=1
+    for arg in "$@"; do
+        case "$arg" in
+            --json) json=1 ;;
+            *) die "unknown option: $arg" ;;
+        esac
+    done
+    current=$(activeTheme || true)
+
+    if [ "$json" -eq 1 ]; then
+        printf '{'
+        if [ -n "$current" ]; then
+            printf '"current":"%s",' "$current"
+        else
+            printf '"current":null,'
+        fi
+        printf '"themes":['
+        for name in $(listThemes); do
+            title=$(themeMeta "$(findTheme "$name")" TITLE)
+            desc=$(themeMeta "$(findTheme "$name")" DESCRIPTION)
+            [ "$first" -eq 1 ] || printf ','
+            first=0
+            printf '{"name":"%s","title":"%s","description":"%s"}' \
+                "$name" "${title//\"/\\\"}" "${desc//\"/\\\"}"
+        done
+        printf ']}\n'
+        return 0
+    fi
+
+    for name in $(listThemes); do
+        title=$(themeMeta "$(findTheme "$name")" TITLE)
+        desc=$(themeMeta "$(findTheme "$name")" DESCRIPTION)
+        marker=' '
+        [ "$name" = "$current" ] && marker='*'
+        printf '%s %-14s %-18s %s\n' "$marker" "$name" "$title" "$desc"
+    done
+    if [ -z "$current" ]; then
+        dim "  (no active theme yet; run: rice theme ${DEFAULT_THEME})"
+    fi
+}
+
+cmdCurrent() {
+    local json=0 arg name
+    for arg in "$@"; do
+        case "$arg" in
+            --json) json=1 ;;
+            *) die "unknown option: $arg" ;;
+        esac
+    done
+    name=$(activeTheme || true)
+    if [ -z "$name" ]; then
+        if [ "$json" -eq 1 ]; then
+            printf '{"name":null}\n'
+        else
+            dim "no active theme"
+        fi
+        return 0
+    fi
+    if [ "$json" -eq 1 ]; then
+        printf '{"name":"%s"}\n' "$name"
+    else
+        say "$name"
+    fi
+}
+
+cmdSelect() {
+    local name choice list
+    list=$(listThemes)
+    [ -n "$list" ] || die "no themes found"
+
+    if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v fuzzel >/dev/null 2>&1; then
+        choice=$(printf '%s\n' "$list" | fuzzel --dmenu --prompt "theme  " --counter) || return 0
+    elif command -v fzf >/dev/null 2>&1 && [ -t 0 ] && [ -t 1 ]; then
+        choice=$(printf '%s\n' "$list" | fzf --prompt='theme> ' --height=40% --reverse \
+            --preview "$SCRIPT_PATH theme preview {}" --preview-window=right:60%) || return 0
+    else
+        say "Themes:"
+        printf '%s\n' "$list" | sed 's/^/  /'
+        printf 'Select theme: '
+        read -r choice
+    fi
+    [ -n "${choice:-}" ] || return 0
+    applyTheme "$choice"
+}
+
+cmdCheck() {
+    local strict=0 name file rc=0 rendered
+    for arg in "$@"; do
+        case "$arg" in
+            --strict) strict=1 ;;
+            *) die "unknown option: $arg" ;;
+        esac
+    done
+
+    mkdir -p "$CACHE_DIR"
+    for name in $(listThemes); do
+        file=$(findTheme "$name")
+        if ! (
+            loadTheme "$file"
+            validateTheme || exit 1
+            checkContrast "$strict" || exit 1
+            STAGING=$(mktemp -d "$CACHE_DIR/check.XXXXXX")
+            stageTheme
+            rm -rf "$STAGING"
+        ); then
+            err "theme failed: $name"
+            rc=1
+            continue
+        fi
+        ok "theme ok: $name"
+    done
+
+    say ""
+    say "reload helpers:"
+    local app
+    for app in "${RELOAD_APPS[@]}"; do
+        if command -v "$app" >/dev/null 2>&1; then
+            printf '  %-18s %s\n' "$app" "ok"
+        else
+            printf '  %-18s %s\n' "$app" "not installed (skipped)"
+        fi
+    done
+
+    if [ -d "$HOME_DIR/.config" ]; then
+        say ""
+        say "theme include points:"
+        local p
+        for p in \
+            "$HOME_DIR/.config/foot/foot.ini" \
+            "$HOME_DIR/.config/fuzzel/fuzzel.ini" \
+            "$HOME_DIR/.config/waybar/style.css" \
+            "$HOME_DIR/.config/mango/config.conf" \
+            "$HOME_DIR/.config/swayosd/style.css"; do
+            if [ -f "$p" ]; then
+                printf '  %-46s %s\n' "${p#"$HOME_DIR"/}" "present"
+            else
+                printf '  %-46s %s\n' "${p#"$HOME_DIR"/}" "missing"
+            fi
+        done
+    fi
+    return "$rc"
+}
+
+cmdRender() {
+    local name= out= arg
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --out)
+                [ "$#" -ge 2 ] || die "--out needs a directory"
+                out=$2
+                shift 2
+                ;;
+            -*) die "unknown option: $1" ;;
+            *)
+                [ -z "$name" ] || die "only one theme can be rendered at a time"
+                name=$1
+                shift
+                ;;
+        esac
+    done
+    [ -n "$name" ] || die "usage: rice theme render <name> [--out DIR]"
+    local file
+    file=$(findTheme "$name") || die_code 2 "unknown theme: $name"
+    loadTheme "$file"
+    validateTheme || die_code 3 "theme '$name' is invalid"
+
+    if [ -z "$out" ]; then
+        out="$CACHE_DIR/render/$name"
+    fi
+    rm -rf "$out"
+    mkdir -p "$out"
+    STAGING=$(mktemp -d "$CACHE_DIR/render-staging.XXXXXX")
+    stageTheme
+    local i
+    for i in "${!ARTIFACT_DESTS[@]}"; do
+        cp "${ARTIFACT_STAGED[$i]}" "$out/$(basename "${ARTIFACT_DESTS[$i]}")"
+    done
+    # Merge region targets so they can be inspected as complete files.
+    local file_idx=0
+    local j=0
+    while [ "$j" -lt "${#REGION_JOBS[@]}" ]; do
+        local target=${REGION_JOBS[$j]%%|*}
+        local work="$out/$(basename "$target").merged"
+        cp -L "$target" "$work" 2>/dev/null || : > "$work"
+        while [ "$j" -lt "${#REGION_JOBS[@]}" ] && [ "${REGION_JOBS[$j]%%|*}" = "$target" ]; do
+            local pair=${REGION_JOBS[$j]#*|}
+            replaceRegion "$work" "${pair%%|*}" "${pair#*|}" "$target" || true
+            j=$((j + 1))
+        done
+        file_idx=$((file_idx + 1))
+    done
+    rm -rf "$STAGING"
+    ok "rendered '$name' to $out"
+}
+
+applyTheme() {
+    local name= no_reload=0 force=0 dry_run=0 arg current file
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --no-reload) no_reload=1 ;;
+            --force) force=1 ;;
+            --dry-run) dry_run=1 ;;
+            -*) die "unknown option: $1" ;;
+            *)
+                [ -z "$name" ] || die "only one theme can be applied at a time"
+                name=$1
+                ;;
+        esac
+        shift
+    done
+    if [ -z "$name" ]; then
+        name=$(activeTheme || true)
+        [ -n "$name" ] || name=$DEFAULT_THEME
+    fi
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die_code 2 "invalid theme name: $name"
+
+    file=$(findTheme "$name") || die_code 2 "unknown theme: $name"
+    loadTheme "$file"
+    validateTheme || die_code 3 "theme '$name' is invalid"
+
+    current=$(activeTheme || true)
+    mkdir -p "$STATE_DIR" "$CACHE_DIR"
+
+    if [ "$dry_run" -eq 0 ] && [ "$force" -eq 0 ] && [ "$current" = "$name" ]; then
+        # Re-apply if a previous install left generated files missing.
+        STAGING=$(mktemp -d "$CACHE_DIR/stage.XXXXXX")
+        stageTheme
+        if artifactsPresent; then
+            rm -rf "$STAGING"
+            say "theme '$name' is already active"
+            ensurePiSettings
+            [ "$no_reload" -eq 0 ] && reloadAll
+            return 0
+        fi
+        rm -rf "$STAGING"
+    fi
+
+    STAGING=$(mktemp -d "$CACHE_DIR/stage.XXXXXX")
+    stageTheme
+
+    if [ "$dry_run" -eq 1 ]; then
+        say "would apply theme: $name (${THEME[TITLE]:-})"
+        local i
+        for i in "${!ARTIFACT_DESTS[@]}"; do
+            printf '  write  %s\n' "${ARTIFACT_DESTS[$i]#"$HOME_DIR"/}"
+        done
+        local j target region
+        j=0
+        while [ "$j" -lt "${#REGION_JOBS[@]}" ]; do
+            target=${REGION_JOBS[$j]%%|*}
+            region=${REGION_JOBS[$j]#*|}
+            region=${region%%|*}
+            printf '  update %s (%s)\n' "${target#"$HOME_DIR"/}" "$region"
+            j=$((j + 1))
+        done
+        if [ "$no_reload" -eq 0 ]; then
+            say "  reload waybar, dunst, mango, swayosd, bat cache"
+        fi
+        rm -rf "$STAGING"
+        return 0
+    fi
+
+    preflightRegions
+    acquireLock
+    BACKUP_DIR="$STATE_DIR/backups/$(date +%Y%m%d-%H%M%S)-$$"
+    mkdir -p "$BACKUP_DIR"
+    printf 'theme=%s\n' "$name" > "$BACKUP_DIR/MANIFEST"
+    printf 'previous=%s\n' "${current:-}" >> "$BACKUP_DIR/MANIFEST"
+
+    installStaged
+    ensurePiSettings
+
+    writeState "$name"
+    rm -rf "$STAGING"
+    STAGING=
+    releaseLock
+    ok "theme '$name' applied (${THEME[TITLE]:-})"
+    dim "  backup: $BACKUP_DIR"
+    printHints
+    if [ "$no_reload" -eq 0 ]; then
+        reloadAll
+    fi
+}
+
+cmdReload() {
+    reloadAll
+}
+
+cmdRollback() {
+    local previous
+    [ -r "$STATE_DIR/previous" ] || die "no previous theme to roll back to"
+    previous=$(head -n 1 "$STATE_DIR/previous")
+    [ -n "$previous" ] || die "previous theme is empty"
+    say "rolling back to: $previous"
+    applyTheme "$previous"
+}
+
+cmdInit() {
+    local name=${1:-} current file
+    [ -n "$name" ] || die "usage: rice theme init <name>"
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die_code 2 "invalid theme name: $name"
+    [ ! -e "$USER_THEMES/$name" ] || die "theme already exists: $name"
+    current=$(activeTheme || true)
+    [ -n "$current" ] || current=$DEFAULT_THEME
+    file=$(findTheme "$current") || die_code 2 "unknown active theme: $current"
+    mkdir -p "$USER_THEMES/$name"
+    cp "$file" "$USER_THEMES/$name/theme.conf"
+    sed -i "s/^TITLE .*/TITLE $name/" "$USER_THEMES/$name/theme.conf"
+    sed -i "s/^DESCRIPTION .*/DESCRIPTION Custom theme based on $current./" "$USER_THEMES/$name/theme.conf"
+    ok "created $USER_THEMES/$name/theme.conf"
+    dim "  edit it, then run: rice theme $name"
+}
+
+themeCommand() {
+    local sub=${1:-}
+    [ "$#" -gt 0 ] && shift
+    case "$sub" in
+        list | ls) cmdList "$@" ;;
+        current) cmdCurrent "$@" ;;
+        select) cmdSelect ;;
+        check) cmdCheck "$@" ;;
+        preview) [ "$#" -ge 1 ] || die "usage: rice theme preview <name>"; previewTheme "$1" ;;
+        render) cmdRender "$@" ;;
+        reload) cmdReload ;;
+        rollback) cmdRollback ;;
+        init) cmdInit "$@" ;;
+        apply) applyTheme "$@" ;;
+        '' | -h | --help | help) usage_theme ;;
+        *) applyTheme "$sub" "$@" ;;
+    esac
+}
+
+main() {
+    local cmd=${1:-}
+    [ "$#" -gt 0 ] && shift
+    case "$cmd" in
+        theme) themeCommand "$@" ;;
+        -h | --help | help | '') usage ;;
+        --version | version) printf 'rice 1.0.0\n' ;;
+        *)
+            err "unknown command: $cmd"
+            usage
+            exit 1
+            ;;
+    esac
+}
+
+main "$@"

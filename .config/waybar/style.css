@@ -1,3 +1,5 @@
+@import url("rice-colors.css");
+
 * {
   font-family: "JetBrainsMono Nerd Font Mono", monospace;
   font-size: 12px;
@@ -7,9 +9,9 @@
 }
 
 window#waybar {
-  background: #1a1a1a;
-  color: #9a9a9a;
-  border-bottom: 2px solid #478061;
+  background: @bar_bg;
+  color: @bar_fg;
+  border-bottom: 2px solid @primary;
 }
 
 #workspaces {
@@ -21,25 +23,25 @@ window#waybar {
   padding: 0 8px;
   margin: 4px 2px;
   background: transparent;
-  color: #6f6f6f;
+  color: @bar_muted;
   border-radius: 6px;
   min-width: 18px;
   font-weight: bold;
 }
 
 #workspaces button:hover {
-  background: #2a2a2a;
-  color: #cfcfcf;
+  background: @bar_hover_bg;
+  color: @bar_hover_fg;
 }
 
 #workspaces button.active {
-  background: #478061;
-  color: #1a1a1a;
+  background: @bar_active_bg;
+  color: @bar_active_fg;
 }
 
 #workspaces button.urgent {
-  background: #ad401f;
-  color: #1a1a1a;
+  background: @bar_urgent_bg;
+  color: @bar_urgent_fg;
 }
 
 #clock,
@@ -56,69 +58,69 @@ window#waybar {
 #idle_inhibitor,
 #tray {
   padding: 0 10px;
-  color: #9a9a9a;
+  color: @bar_fg;
 }
 
 #mpris {
-  color: #8b949e;
+  color: @muted;
 }
 
 #mpris.paused {
-  color: #6f6f6f;
+  color: @bar_muted;
   font-style: italic;
 }
 
 #bluetooth.connected {
-  color: #89aa61;
+  color: @primary_bright;
 }
 
 #bluetooth.disabled,
 #bluetooth.off,
 #bluetooth.no-controller {
-  color: #6f6f6f;
+  color: @bar_muted;
 }
 
 #temperature.warning {
-  color: #c9b890;
+  color: @batt_warning;
 }
 
 #temperature.critical {
-  color: #ad401f;
+  color: @urgent;
 }
 
 #idle_inhibitor.activated {
-  color: #89aa61;
+  color: @primary_bright;
 }
 
 #idle_inhibitor.deactivated {
-  color: #6f6f6f;
+  color: @bar_muted;
 }
 
 #clock {
-  color: #478061;
+  color: @primary;
   font-weight: bold;
 }
 
 #battery.warning {
-  color: #c9b890;
+  color: @batt_warning;
 }
 
 #battery.critical {
-  color: #ad401f;
+  color: @urgent;
 }
 
 #battery.charging {
-  color: #89aa61;
+  color: @batt_charging;
 }
 
 #network.disconnected {
-  color: #ad401f;
+  color: @urgent;
 }
 
 #pulseaudio.muted {
-  color: #6f6f6f;
+  color: @bar_muted;
 }
 
 #custom-fan.manual {
-  color: #c9b890;
+  color: @batt_warning;
 }

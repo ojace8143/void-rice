@@ -81,6 +81,32 @@ The `.local/bin` helpers (`pfetch`, `enshrouded-fg`, `mic-reset`,
 `sudo-askpass`) shadow packaged/global versions when `~/.local/bin` is on
 `PATH`.
 
+## themes
+
+`rice` switches the whole desktop between palettes. Themes live in
+`themes/<name>/theme.conf`; templates in `templates/` turn a palette into each
+app's config.
+
+```sh
+rice theme list              # available themes, * marks the active one
+rice theme select            # fuzzel picker on Wayland, fzf/prompt otherwise
+rice theme woodland          # apply a theme (reloads waybar, dunst, mango, swayosd)
+rice theme void-dark --no-reload
+rice theme preview woodland  # swatches and ANSI colors, no writes
+rice theme check             # validate palettes and contrast
+rice theme rollback          # back to the previous theme
+rice theme init my-theme     # copy the active theme to ~/.config/rice/themes
+```
+
+Generated files are real files, not symlinks. Regions inside shared configs
+(`mango/config.conf`, `swayosd/style.css`) are bounded by
+`rice-theme:<name>` markers; only the marked lines change. Backups go to
+`~/.local/state/rice/backups/`.
+
+Limits: foot cannot recolor running windows (new terminals pick up the
+palette); btop, opencode, and Qt apps need a restart; Chromium needs a manual
+reload of the unpacked theme.
+
 ## chromium theme
 
 The installer copies (or symlinks in `--link` mode) the Void Dark theme to

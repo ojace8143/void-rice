@@ -2,7 +2,7 @@ return {
   {
     "LazyVim/LazyVim",
     opts = {
-      colorscheme = "void",
+      colorscheme = "rice",
     },
   },
 }

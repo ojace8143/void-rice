@@ -105,8 +105,13 @@ alias cls='clear'
 # user aliases and functions
 [ -f "$HOME/.aliases" ] && source "$HOME/.aliases"
 
-export EDITOR=nvim
-export MANPAGER='nvim +Man!'
+export EDITOR=vim
+
+# man(1) picks its pager from $MANPAGER, then $PAGER, then less(1).
+# This used to be 'nvim +Man!', which hijacked every `man` call -- and every
+# `K` / `:!man` inside vim -- into a nested Neovim. Deliberately unset now so
+# man pages with less(1) like normal.
+# To get the Neovim viewer back: export MANPAGER='nvim +Man!'
 
 # ------------------------------------------------------------ ls colors ---
 export LS_COLORS="di=1;38;5;71:ln=1;38;5;109:so=38;5;176:pi=38;5;176:ex=1;38;5;71:bd=38;5;173:cd=38;5;173:su=38;5;167:sg=38;5;167:tw=1;38;5;71:ow=1;38;5;71:*.tar=38;5;173:*.tgz=38;5;173:*.gz=38;5;173:*.xz=38;5;173:*.zst=38;5;173:*.zip=38;5;173:*.7z=38;5;173:*.png=38;5;176:*.jpg=38;5;176:*.jpeg=38;5;176:*.gif=38;5;176:*.svg=38;5;176:*.mp3=38;5;176:*.flac=38;5;176:*.wav=38;5;176:*.mp4=38;5;176:*.mkv=38;5;176:*.pdf=38;5;167:*.md=38;5;109"
@@ -232,15 +237,19 @@ if [[ -r /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.
 fi
 
 # ==========================================================================
-#  void-dark palette
+#  rice theme palette
 # ==========================================================================
-# main accent: the actual Void Linux green (darker than before)
+# `rice theme` writes ~/.config/rice/theme.zsh. The fallbacks below keep a
+# fresh install usable before the first theme apply.
 typeset -g VD_GREEN='%F{#478061}'
-# grayscale for everything else
-typeset -g VD_FG='%F{#c8ccd0}'         # light gray  (paths / values)
-typeset -g VD_GRAY='%F{#8b949e}'       # mid gray    (labels)
-typeset -g VD_DIM='%F{#5b626b}'        # dim gray    (punct / separators)
+typeset -g VD_FG='%F{#c9d1cf}'          # light text  (paths / values)
+typeset -g VD_GRAY='%F{#8b949e}'        # mid gray    (labels)
+typeset -g VD_DIM='%F{#5b626b}'         # dim gray    (punct / separators)
 typeset -g VD_RST='%f'
+
+if [ -r "$HOME/.config/rice/theme.zsh" ]; then
+  source "$HOME/.config/rice/theme.zsh"
+fi
 
 # --------------------------------------------------- duration + git prompt -
 zmodload zsh/datetime
@@ -288,7 +297,7 @@ __vd_precmd() {
   local right="${VD_DIM}|${VD_RST} ${VD_GRAY}time:${VD_RST} ${VD_GREEN}${dur:-0ms}${VD_RST}"
   [[ -n $gc ]] && right+=" ${VD_GRAY}git:${VD_RST} ${gc}"
 
-  PROMPT="${VD_GREEN}${HOST}${VD_RST}${VD_DIM}:(${VD_FG}${disp}${VD_DIM})${VD_RST}${__vd_pad}${right}"$'\n'$'%F{#478061}%(!.#.$) %f'
+  PROMPT="${VD_GREEN}${HOST}${VD_RST}${VD_DIM}:(${VD_FG}${disp}${VD_DIM})${VD_RST}${__vd_pad}${right}"$'\n'"${VD_GREEN}%(!.#.$) ${VD_RST}"
   RPROMPT=''
 }
 

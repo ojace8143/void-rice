@@ -1836,6 +1836,31 @@ post_install() {
 # main
 ###############################################################################
 
+install_rice_theme() {
+	[ "$COMP_CONFIGS" -eq 1 ] || return 0
+	section "Rice theme"
+	local src_dir="$RICE_DIR/.local/bin/rice"
+	if [ ! -x "$src_dir" ]; then
+		warn "rice theme helper not found; skipped"
+		return 0
+	fi
+	if [ "$DRY_RUN" -eq 1 ]; then
+		log "[dry-run] would copy themes/ and templates/ to ~/.config/rice/builtin"
+		log "[dry-run] would run: rice theme void-dark --no-reload"
+		return 0
+	fi
+	ensure_dir "$HOME/.config/rice/builtin"
+	rm -rf "$HOME/.config/rice/builtin/themes" "$HOME/.config/rice/builtin/templates"
+	cp -a "$RICE_DIR/themes" "$HOME/.config/rice/builtin/themes"
+	cp -a "$RICE_DIR/templates" "$HOME/.config/rice/builtin/templates"
+	log "~/.config/rice/builtin (themes, templates)"
+	if "$HOME/.local/bin/rice" theme void-dark --no-reload >/dev/null 2>&1; then
+		ok "rice theme void-dark applied"
+	else
+		warn "rice theme apply failed; run: rice theme void-dark"
+	fi
+}
+
 main() {
 	parse_args "$@"
 	detect_environment
@@ -1867,6 +1892,7 @@ main() {
 	install_packages
 	install_system
 	install_configs
+	install_rice_theme
 	install_fonts
 	install_wallpapers
 	apply_gsettings
