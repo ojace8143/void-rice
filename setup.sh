@@ -150,7 +150,7 @@ GROUP_CLI=(
 	zoxide
 	eza
 	bat
-	neovim
+	vim
 	btop
 	cmus
 	lazygit

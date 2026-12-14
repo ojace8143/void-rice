@@ -129,7 +129,7 @@ Web page content styling is not affected — use Dark Reader if desired.
 
 - **core** — mango, waybar, dunst, foot, fuzzel, screenshots, clipboard, media keys, OSD.
 - **session** — pipewire, bluez, portals, seatd, Qt/GTK deps, `pactl`, `notify-send`.
-- **cli** — zsh, fzf, git, neovim, btop, cmus, ripgrep, fd, zoxide, eza, bat, python3.
+- **cli** — zsh, fzf, git, vim, btop, cmus, ripgrep, fd, zoxide, eza, bat, python3.
 - **theme** — Qt5/Qt6, Qt Wayland, Arc, Papirus, Nerd Font symbols, Noto emoji, DejaVu.
 - **apps** — chromium, imv, mpv, zathura, impala, bluetui, pavucontrol.
 - **extras** — flatpak, openrgb (external-keyboard support for `ricelight`).
@@ -221,7 +221,7 @@ user-level install.
 `~/.colors` is the palette reference (void-dark, accent = Void green `#478061`).
 The installer also reads it for its own output and the fzf menu colors. The
 consumers are still hand-synced — foot, waybar, dunst, fuzzel, swaylock, btop,
-Qt, nvim, and `bat` each embed their own copy. It is not a generated theme.
+Qt, and `bat` each embed their own copy. It is not a generated theme.
 `bat` reads `.config/bat/themes/void-dark.tmTheme` (selected via `BAT_THEME`;
 `cat` / `catn` / `catp` are the aliases).
 

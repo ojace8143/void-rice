@@ -70,7 +70,8 @@ REQUIRED_ROLES=(
     CURSOR SELECTION_BG SELECTION_FG URGENT BATT_WARNING BATT_CHARGING
     AUTOSUGGEST DIFF_ADD_BG DIFF_DEL_BG DIFF_ADD_BG2 DIFF_DEL_BG2
     DIFF_CHANGE_BG VISUAL_BG SHADOW ROOT DROP SPLIT MAXIMIZE SCRATCHPAD
-    GLOBAL OVERLAY
+    GLOBAL OVERLAY EZA_DIR EZA_EXEC EZA_LINK \
+    VIM_PANEL VIM_PANEL2 VIM_SEP VIM_LINENR VIM_MUTED VIM_TEXT VIM_SELECT_BG VIM_ACTIVE VIM_INCSEARCH VIM_ACCENT VIM_STRING VIM_ADDED VIM_NUMBER VIM_KEYWORD VIM_OPERATOR VIM_STORAGE VIM_FUNCTION VIM_TYPE VIM_SPECIAL VIM_SPECIAL_CHAR VIM_ERROR VIM_ERROR_SOFT VIM_WARN VIM_CHANGED VIM_DIFF_TEXT_BG
     BAR_BG BAR_FG BAR_MUTED BAR_HOVER_BG BAR_HOVER_FG BAR_ACTIVE_BG
     BAR_ACTIVE_FG BAR_URGENT_BG BAR_URGENT_FG
     BUTTON LIGHT MIDLIGHT DARK SHADOW_DARK TOOLTIP_TEXT QT_BRIGHT
@@ -81,7 +82,7 @@ REQUIRED_ROLES=(
 )
 
 # Human-readable app list for `rice theme check`.
-RELOAD_APPS=(fuzzel fzf waybar dunstctl mmsg swayosd-server bat nvim opencode)
+RELOAD_APPS=(fuzzel fzf waybar dunstctl mmsg swayosd-server bat btop opencode)
 
 ###############################################################################
 # small output helpers
@@ -339,13 +340,14 @@ stageTheme() {
     stageArtifact swaylock.conf "$HOME_DIR/.config/swaylock/config"
     stageArtifact btop.theme "$HOME_DIR/.config/btop/themes/rice.theme"
     stageArtifact bat.tmTheme "$HOME_DIR/.config/bat/themes/rice.tmTheme"
-    stageArtifact nvim-rice.lua "$HOME_DIR/.config/nvim/colors/rice.lua"
     stageArtifact opencode-rice.json "$HOME_DIR/.config/opencode/themes/rice.json"
     stageArtifact qt-rice.conf "$HOME_DIR/.config/qt5ct/colors/rice.conf"
     stageArtifact qt-rice.conf "$HOME_DIR/.config/qt6ct/colors/rice.conf"
     stageArtifact chromium-manifest.json "$HOME_DIR/.local/share/chromium-themes/rice/manifest.json"
     stageArtifact theme.zsh "$CONFIG_DIR/theme.zsh"
     stageArtifact pfetch-colors.sh "$CONFIG_DIR/pfetch-colors.sh"
+    stageArtifact eza-colors.zsh "$CONFIG_DIR/eza-colors.zsh"
+    stageArtifact vim-rice.vim "$HOME_DIR/.vim/colors/rice.vim"
     stageArtifact wallpaper.txt "$ACTIVE_DIR/wallpaper"
     stageArtifact pi-rice.json "$HOME_DIR/.pi/agent/themes/rice.json"
 
@@ -627,18 +629,19 @@ reloadAll() {
         fi
         reloaded+=("swayosd")
     fi
+    if command -v btop >/dev/null 2>&1 && pgrep -x btop >/dev/null 2>&1; then
+        # btop re-reads btop.conf (including color_theme) on SIGUSR1.
+        if pkill -USR1 -x btop >/dev/null 2>&1; then
+            reloaded+=("btop")
+        else
+            skipped+=("btop")
+        fi
+    fi
     if command -v bat >/dev/null 2>&1; then
         if bat cache --build >/dev/null 2>&1; then
             reloaded+=("bat-cache")
         else
             skipped+=("bat-cache")
-        fi
-    fi
-    if [ -n "${NVIM:-}" ] && command -v nvim >/dev/null 2>&1; then
-        if nvim --server "$NVIM" --remote-send ':colorscheme rice<CR>' >/dev/null 2>&1; then
-            reloaded+=("nvim[$NVIM]")
-        else
-            skipped+=("nvim[$NVIM]")
         fi
     fi
 
