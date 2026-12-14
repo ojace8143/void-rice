@@ -102,6 +102,24 @@ update() {
 }
 alias cls='clear'
 
+# -------------------------------------------------------------------- yazi -
+# yazi runs in a subshell, so quitting it leaves the shell's cwd untouched.
+# The --cwd-file handshake lets the function cd to wherever yazi exited.
+# Temp file goes to $TMPDIR, not $PWD, so it never shows up in the browser.
+if command -v yazi >/dev/null 2>&1; then
+  y() {
+    emulate -L zsh
+    local cwd_file cwd
+    cwd_file=$(mktemp "${TMPDIR:-/tmp}/yazi-cwd.XXXXXX") || return 1
+    yazi "$@" --cwd-file="$cwd_file"
+    cwd=$(command cat -- "$cwd_file" 2>/dev/null)
+    command rm -f -- "$cwd_file"
+    if [[ -n $cwd && $cwd != $PWD ]]; then
+      builtin cd -- "$cwd"
+    fi
+  }
+fi
+
 # user aliases and functions
 [ -f "$HOME/.aliases" ] && source "$HOME/.aliases"
 

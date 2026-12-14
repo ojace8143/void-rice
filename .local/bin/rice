@@ -82,7 +82,7 @@ REQUIRED_ROLES=(
 )
 
 # Human-readable app list for `rice theme check`.
-RELOAD_APPS=(fuzzel fzf waybar dunstctl mmsg swayosd-server bat btop opencode)
+RELOAD_APPS=(fuzzel fzf waybar dunstctl mmsg swayosd-server bat btop yazi opencode)
 
 ###############################################################################
 # small output helpers
@@ -348,6 +348,7 @@ stageTheme() {
     stageArtifact pfetch-colors.sh "$CONFIG_DIR/pfetch-colors.sh"
     stageArtifact eza-colors.zsh "$CONFIG_DIR/eza-colors.zsh"
     stageArtifact vim-rice.vim "$HOME_DIR/.vim/colors/rice.vim"
+    stageArtifact yazi-theme.toml "$HOME_DIR/.config/yazi/theme.toml"
     stageArtifact wallpaper.txt "$ACTIVE_DIR/wallpaper"
     stageArtifact pi-rice.json "$HOME_DIR/.pi/agent/themes/rice.json"
 
@@ -656,6 +657,9 @@ printHints() {
     dim "  this zsh: source ~/.config/rice/theme.zsh (new shells do it automatically)"
     if [ -d "$HOME_DIR/.local/share/chromium-themes/rice" ]; then
         dim "  chromium: reload the unpacked Rice theme in chrome://extensions"
+    if [ -d "$HOME_DIR/.config/yazi" ]; then
+        dim "  yazi: new sessions use the new theme"
+    fi
     fi
 }
 
