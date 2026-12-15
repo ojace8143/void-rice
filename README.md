@@ -34,8 +34,8 @@ The installer walks through:
 6. **Review** — every choice is shown before anything is changed.
 7. **Backup** — a timestamped `~/rice-backup-<stamp>/` with archives and a
    `MANIFEST`.
-8. **Install** — packages first, then system, configs, fonts, wallpaper, and
-   desktop defaults, followed by a summary of skipped/manual items.
+8. **Install** — packages first, then system, configs, theme artifacts, fonts,
+   wallpaper, and desktop defaults, followed by a summary of skipped/manual items.
 
 `fzf` drives the menus. If it is missing, the installer offers to install it
 first. The UI loads its palette from `~/.colors`, falling back to this repo's
@@ -46,7 +46,7 @@ first. The UI loads its palette from `~/.colors`, falling back to this repo's
 | mode | behavior |
 | --- | --- |
 | `copy` (default) | copy/merge rice files; keeps app data |
-| `link` | symlink managed files from this repo; edits are live |
+| `link` | symlink managed files from this repo; edits are live (theme-managed app dirs are copied, see below) |
 | `clean` | replace rice-managed config dirs; keeps user data |
 
 ```sh
@@ -72,6 +72,8 @@ menu:
 ./setup.sh --no-wallpaper
 ./setup.sh --no-gsettings
 ./setup.sh --components=configs,packages,font
+./setup.sh --theme=woodland    # theme to apply (default: keep current, else void-dark)
+./setup.sh --no-vim-config     # skip cloning vim-config into ~/.vim
 ```
 
 System action flags: `--no-udev`, `--no-limits`, `--no-rclocal`, `--no-groups`,
@@ -103,22 +105,28 @@ Generated files are real files, not symlinks. Regions inside shared configs
 `rice-theme:<name>` markers; only the marked lines change. Backups go to
 `~/.local/state/rice/backups/`.
 
+Themed apps: foot, fuzzel, waybar, dunst, swaylock, swayosd, mango, btop, bat,
+opencode, Qt5/Qt6, eza/ls colors, zsh prompt, pfetch, Vim (`rice.vim`), Yazi
+(`theme.toml` + code previews), Pi (`rice.json` when settings exist), and the
+Chromium theme manifest.
+
 Limits: foot cannot recolor running windows (new terminals pick up the
-palette); btop, opencode, and Qt apps need a restart; Chromium needs a manual
-reload of the unpacked theme.
+palette); btop, opencode, Qt apps, Vim, and Yazi need a new session/restart;
+Chromium needs a manual reload of the unpacked theme.
 
 ## chromium theme
 
-The installer copies (or symlinks in `--link` mode) the Void Dark theme to
-`~/.local/share/chromium-themes/void-dark/`. Chromium's UI theme isn't
-auto-applied from a profile directory — load it manually:
+The installer copies the Rice theme to `~/.local/share/chromium-themes/rice/`
+(always a real copy; `rice theme` regenerates `manifest.json` there). Chromium's
+UI theme isn't auto-applied from a profile directory — load it manually:
 
 1. Open `chrome://extensions/`
 2. Enable "Developer mode" (top right)
 3. Click "Load unpacked"
-4. Select `~/.local/share/chromium-themes/void-dark/`
+4. Select `~/.local/share/chromium-themes/rice/`
 
-The theme matches the `~/.colors` palette (Void green accents, dark grays).
+The theme matches the active palette in `~/.colors`; reload the unpacked theme
+after a switch to see the new colors.
 Web page content styling is not affected — use Dark Reader if desired.
 
 ### package groups
@@ -129,13 +137,17 @@ Web page content styling is not affected — use Dark Reader if desired.
 
 - **core** — mango, waybar, dunst, foot, fuzzel, screenshots, clipboard, media keys, OSD.
 - **session** — pipewire, bluez, portals, seatd, Qt/GTK deps, `pactl`, `notify-send`.
-- **cli** — zsh, fzf, git, vim, btop, cmus, ripgrep, fd, zoxide, eza, bat, python3.
+- **cli** — zsh, fzf, git, vim, yazi, shellcheck, btop, cmus, ripgrep, fd, zoxide, eza, bat, python3.
 - **theme** — Qt5/Qt6, Qt Wayland, Arc, Papirus, Nerd Font symbols, Noto emoji, DejaVu.
 - **apps** — chromium, imv, mpv, zathura, impala, bluetui, pavucontrol.
 - **extras** — flatpak, openrgb (external-keyboard support for `ricelight`).
 
 Only missing packages are installed. Packages unavailable in the current
 repository are reported and skipped instead of failing the whole transaction.
+
+Optional tools not installed by default: `clang-tools-extra` (provides
+`clang-format` for the Vim clang-format plugin). Install with
+`sudo xbps-install -S clang-tools-extra`.
 
 ### non-interactive / testing
 
@@ -157,6 +169,7 @@ it (not recommended).
 ### restore
 
 Each backup contains `config.tar.gz`, `shell-rc.tar.gz`, `local-bin.tar.gz`,
+`vim.tar.gz`, `pi.tar.gz`, `rice-state.tar.gz`, `chromium-themes.tar.gz`,
 `wallpaper.tar.gz`, `fonts.tar.gz` when applicable, and `system.tar.gz` when
 root was available. Restore everything with:
 
@@ -173,7 +186,11 @@ installer handles that for you when you use `--restore`.
 Everything under `.config/` in this repo is installed to `~/.config/`, except
 the app-state files listed below — the installer loops over the whole
 directory, so adding a new config dir here needs no `setup.sh` changes. With
-`--link` they become symlinks, so edits are immediate.
+`--link` they become symlinks, except theme-managed dirs (waybar, dunst,
+swaylock, btop, bat, opencode, qt5ct, qt6ct, yazi, mango, swayosd), which are
+copied as real files so `rice theme` never writes into the repo. Chromium and
+opencode are copied for the same reason; `.colors` is generated and not copied
+from the repo.
 
 Directories that mix rice config with user data are handled specially in every
 mode:
@@ -218,18 +235,31 @@ user-level install.
 - **recording:** `SUPER+SHIFT+R` region, `SUPER+ALT+R` full screen; press again to stop.
 
 ## colors
-`~/.colors` is the palette reference (void-dark, accent = Void green `#478061`).
-The installer also reads it for its own output and the fzf menu colors. The
-consumers are still hand-synced — foot, waybar, dunst, fuzzel, swaylock, btop,
-Qt, and `bat` each embed their own copy. It is not a generated theme.
-`bat` reads `.config/bat/themes/void-dark.tmTheme` (selected via `BAT_THEME`;
-`cat` / `catn` / `catp` are the aliases).
+`~/.colors` is generated by `rice theme` (edit `themes/<name>/theme.conf` for
+permanent changes). It holds the active theme's full role list, plus two fixed
+alias blocks: `VD_*` is always void-dark (the installer and older helpers read
+it) and `WD_*` is always Woodland. The installer also reads it for its own
+output and the fzf menu colors.
+
+Themed configs are generated artifacts, not hand-synced copies: foot/fuzzel
+include files, waybar CSS, dunst, swaylock, swayosd, mango regions, btop, bat,
+opencode, Qt, eza/ls, zsh, pfetch, Vim, Yazi, and Chromium. `bat` reads
+`.config/bat/themes/rice.tmTheme` (selected via `--theme="rice"` in
+`.config/bat/config`); `cat` / `catn` / `catp` are the aliases.
 
 `pfetch` is themed to match: it's vendored in `.local/bin/pfetch` (a patched
-pfetch 0.6.0) with truecolor art/palette and text colors from `.colors` — labels
-`VD_GRAY`, data `VD_FG`, title `VD_GREEN_BR`. Vendoring means it renders
-on-scheme even in terminals that aren't foot. Override the text colors with full
-escape sequences via `PF_LABEL`, `PF_DATA`, `PF_TITLE`.
+pfetch 0.6.0) and sources `~/.config/rice/pfetch-colors.sh` (truecolor art and
+text colors regenerated by `rice theme`). Vendoring means it renders on-scheme
+even in terminals that aren't foot. Override the text colors with full escape
+sequences via `PF_LABEL`, `PF_DATA`, `PF_TITLE`.
+
+## vim and pi
+Vim's colorscheme is generated at `~/.vim/colors/rice.vim` and follows the
+active rice theme. The rest of the Vim config lives in the separate
+`vim-config` repo; `setup.sh` clones it to `~/.vim` when missing (skip with
+`--no-vim-config`). Pi themes are installed to `~/.pi/agent/themes/`; user
+`settings.json` is kept, and `rice theme` points Pi at `rice` only when the
+theme setting is empty.
 
 ## fans
 Hold **right Ctrl** and press `1` / `2` / `3` to raise, lower, or return both

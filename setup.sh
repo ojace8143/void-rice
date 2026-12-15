@@ -25,14 +25,34 @@ RICE_HOME_FILES=(
 	.zshenv
 	.zlogin
 	.zlogout
-	.colors
 	.gtkrc-2.0
 	.keybinds
 	.asoundrc
 )
 
+# Generated home files: backed up/restored, but never copied from the repo.
+RICE_GENERATED_HOME_FILES=(.colors)
+
+BACKUP_ARCHIVES=(
+	config.tar.gz
+	shell-rc.tar.gz
+	local-bin.tar.gz
+	vim.tar.gz
+	pi.tar.gz
+	rice-state.tar.gz
+	chromium-themes.tar.gz
+	wallpaper.tar.gz
+	fonts.tar.gz
+)
+
 # Colours are loaded later from ~/.colors (preferred) or the repo copy.
 PALETTE_FILE=
+
+# Config dirs into which `rice theme` writes generated files or regions.
+# In link mode these must be real copies, otherwise rice edits the repo.
+THEME_MANAGED_CONFIG_DIRS="waybar dunst swaylock btop bat opencode qt5ct qt6ct yazi mango swayosd"
+
+VIM_CONFIG_REPO="${VIM_CONFIG_REPO:-https://github.com/ojace8143/vim-config.git}"
 
 # Install mode: copy (merge), link, or clean.
 MODE=copy
@@ -64,6 +84,7 @@ PKG_GROUPS_SET=0
 ASSUME_YES=0
 DRY_RUN=0
 NO_BACKUP=0
+THEME_NAME=
 FORCE_NO_COLOR=0
 RESTORE_DIR=
 BACKUP_DIR=
@@ -151,6 +172,8 @@ GROUP_CLI=(
 	eza
 	bat
 	vim
+	yazi
+	shellcheck
 	btop
 	cmus
 	lazygit
@@ -431,6 +454,7 @@ Components (all selected by default):
   --no-wallpaper          skip wallpapers
   --no-gsettings          skip GTK/Qt defaults
   --no-opencode           skip opencode config (OpenCode Go)
+  --no-vim-config         skip cloning vim-config into ~/.vim
   --components=LIST       comma list: configs,packages,system,font,wallpaper,gsettings,opencode
 
 Package groups (all selected by default):
@@ -449,6 +473,7 @@ Other:
   --restore DIR           restore a rice-backup directory instead of installing
   --backup-dir DIR        write the backup to DIR instead of ~/rice-backup-<stamp>
   --no-backup             do not create a backup (not recommended)
+  --theme=NAME            theme to apply after install (default: keep current, else void-dark)
   --no-color              plain output
   -h, --help              this help
 
@@ -468,6 +493,12 @@ parse_args() {
 			--dry-run|-n) DRY_RUN=1 ;;
 			--no-color) FORCE_NO_COLOR=1 ;;
 			--no-backup) NO_BACKUP=1 ;;
+		--theme=*) THEME_NAME=${1#*=} ;;
+		--theme)
+			[ "$#" -ge 2 ] || die "--theme needs a theme name"
+			THEME_NAME=$2
+			shift
+			;;
 			--copy) MODE=copy; MODE_SET=1 ;;
 			--link) MODE=link; MODE_SET=1 ;;
 			--clean) MODE=clean; MODE_SET=1 ;;
@@ -485,6 +516,7 @@ parse_args() {
 			--no-wallpaper) COMP_WALLPAPER=0; COMPONENTS_SET=1 ;;
 			--no-gsettings) COMP_GSETTINGS=0; COMPONENTS_SET=1 ;;
 			--no-opencode) COMP_OPENCODE=0; OPT_OUT[opencode]=1; COMPONENTS_SET=1 ;;
+			--no-vim-config) OPT_OUT[vim-config]=1 ;;
 			--no-udev) SYS_UDEV=0; SYS_ACTIONS_SET=1 ;;
 			--no-limits) SYS_LIMITS=0; SYS_ACTIONS_SET=1 ;;
 			--no-rclocal) SYS_RCLOCAL=0; SYS_ACTIONS_SET=1 ;;
@@ -785,7 +817,7 @@ menu_package_groups() {
 		"Package groups" \
 		$'core\tCore desktop — mango, waybar, foot, fuzzel, dunst, clipboard, screenshots ('"$(group_count core)"' pkgs)' \
 		$'session\tSession/system — pipewire, bluez, portals, seatd, Qt/GTK deps ('"$(group_count session)"' pkgs)' \
-		$'cli\tCLI/tools — zsh, fzf, git, neovim, btop, cmus, py ('"$(group_count cli)"' pkgs)' \
+		$'cli\tCLI/tools — zsh, fzf, git, vim, yazi, shellcheck, btop, cmus, py ('"$(group_count cli)"' pkgs)' \
 		$'theme\tTheming/fonts — Qt, Arc, Papirus, Nerd Font symbols ('"$(group_count theme)"' pkgs)' \
 		$'apps\tApps — chromium, imv, mpv, zathura, network/audio GUIs ('"$(group_count apps)"' pkgs)' \
 		$'extras\tExtras — flatpak, openrgb / ricelight keyboard RGB ('"$(group_count extras)"' pkgs)') || return 1
@@ -852,6 +884,7 @@ menu_opt_outs() {
 	OPT_OUT[cmus]=0
 	OPT_OUT[chromium-theme]=0
 	OPT_OUT[gsettings]=0
+	OPT_OUT[vim-config]=0
 
 	selected=$(fzf_multi \
 		$'SPACE/TAB toggle · CTRL-A all · CTRL-D none · ENTER confirm\nSelect items to skip during installation.' \
@@ -860,6 +893,7 @@ menu_opt_outs() {
 		$'gh\tSkip GitHub CLI config' \
 		$'cmus\tSkip cmus config' \
 		$'chromium-theme\tSkip chromium theme' \
+		$'vim-config\tSkip cloning vim-config into ~/.vim' \
 		$'gsettings\tSkip GTK/Qt defaults') || return 1
 	[ -n "$selected" ] || return 1
 
@@ -943,6 +977,7 @@ print_summary() {
 	[ "${OPT_OUT[gh]:-0}" -eq 1 ] && opted_out+=("gh")
 	[ "${OPT_OUT[cmus]:-0}" -eq 1 ] && opted_out+=("cmus")
 	[ "${OPT_OUT[chromium-theme]:-0}" -eq 1 ] && opted_out+=("chromium-theme")
+	[ "${OPT_OUT[vim-config]:-0}" -eq 1 ] && opted_out+=("vim-config")
 	[ "${OPT_OUT[gsettings]:-0}" -eq 1 ] && opted_out+=("gsettings")
 	if [ "${#opted_out[@]}" -gt 0 ]; then
 		printf '  %-13s %s\n' "opt-outs" "${opted_out[*]}"
@@ -1119,7 +1154,7 @@ make_backup() {
 
 	local -a files=()
 	local f
-	for f in "${RC_FILES[@]}" "${RICE_HOME_FILES[@]}"; do
+	for f in "${RC_FILES[@]}" "${RICE_HOME_FILES[@]}" "${RICE_GENERATED_HOME_FILES[@]}"; do
 		if [ -e "$HOME/$f" ]; then
 			case " ${files[*]-} " in
 				*" $f "*) continue ;;
@@ -1131,6 +1166,21 @@ make_backup() {
 
 	if [ -d "$HOME/.local/bin" ]; then
 		backup_tar local-bin.tar.gz .local/bin
+	fi
+	if [ -d "$HOME/.vim" ]; then
+		backup_tar vim.tar.gz .vim
+	fi
+	if [ -e "$HOME/.pi/agent/settings.json" ] || [ -d "$HOME/.pi/agent/themes" ]; then
+		local -a pi_backup=()
+		[ -e "$HOME/.pi/agent/settings.json" ] && pi_backup+=(".pi/agent/settings.json")
+		[ -d "$HOME/.pi/agent/themes" ] && pi_backup+=(".pi/agent/themes")
+		backup_tar pi.tar.gz "${pi_backup[@]}"
+	fi
+	if [ -d "$HOME/.local/state/rice" ]; then
+		backup_tar rice-state.tar.gz .local/state/rice
+	fi
+	if [ -d "$HOME/.local/share/chromium-themes" ]; then
+		backup_tar chromium-themes.tar.gz .local/share/chromium-themes
 	fi
 	local -a wallpaper_backup=()
 	local wp target
@@ -1151,7 +1201,7 @@ make_backup() {
 
 	local restore_lines=""
 	local archive
-	for archive in config.tar.gz shell-rc.tar.gz local-bin.tar.gz wallpaper.tar.gz fonts.tar.gz; do
+	for archive in "${BACKUP_ARCHIVES[@]}"; do
 		if [ -f "$BACKUP_DIR/$archive" ]; then
 			restore_lines+="  tar -xzf \"$BACKUP_DIR/$archive\" -C \"$HOME\""$'\n'
 		fi
@@ -1194,7 +1244,7 @@ restore_backup() {
 	fi
 
 	local archive
-	for archive in config.tar.gz shell-rc.tar.gz local-bin.tar.gz wallpaper.tar.gz fonts.tar.gz; do
+	for archive in "${BACKUP_ARCHIVES[@]}"; do
 		if [ ! -f "$dir/$archive" ]; then
 			continue
 		fi
@@ -1230,6 +1280,9 @@ restore_backup() {
 		fi
 		if command -v bat >/dev/null 2>&1; then
 			bat cache --build >/dev/null 2>&1 || true
+		fi
+		if [ -x "$HOME/.local/bin/rice" ] && [ -r "$HOME/.local/state/rice/current" ]; then
+			"$HOME/.local/bin/rice" theme reload >/dev/null 2>&1 || true
 		fi
 		ok "restore complete"
 	fi
@@ -1554,14 +1607,14 @@ install_system() {
 ###############################################################################
 
 install_path() {
-	local src=$1 dest=$2
+	local src=$1 dest=$2 mode=${3:-$MODE}
 	[ -e "$src" ] || return 0
 	if [ "$DRY_RUN" -eq 1 ]; then
-		log "[dry-run] $MODE: ${src#"$RICE_DIR"/} -> $dest"
+		log "[dry-run] $mode: ${src#"$RICE_DIR"/} -> $dest"
 		return 0
 	fi
 	mkdir -p "$(dirname "$dest")"
-	case "$MODE" in
+	case "$mode" in
 		link)
 			rm -rf "$dest"
 			ln -s "$src" "$dest"
@@ -1596,7 +1649,7 @@ install_configs() {
 	section "Configs"
 	ensure_dir "$HOME/.config" "$HOME/.local/bin"
 
-	local item name f
+	local item name f actual_mode
 	shopt -s nullglob dotglob
 	for item in "$RICE_DIR/.config"/*; do
 		name=$(basename "$item")
@@ -1622,10 +1675,13 @@ install_configs() {
 				if [ "${OPT_OUT[opencode]:-0}" -eq 1 ]; then
 					log "[opt-out] skipping opencode config"
 				else
+					# themes/rice.json is regenerated by rice; keep it a real dir.
+					local oc_mode=$MODE
+					[ "$oc_mode" = link ] && oc_mode=copy
 					ensure_dir "$HOME/.config/opencode"
 				for f in opencode.jsonc tui.json cli.json themes; do
 					[ -e "$item/$f" ] || continue
-					install_path "$item/$f" "$HOME/.config/opencode/$f"
+					install_path "$item/$f" "$HOME/.config/opencode/$f" "$oc_mode"
 				done
 				log ".config/opencode (auth/service/node_modules kept)"
 				fi
@@ -1633,8 +1689,15 @@ install_configs() {
 			QtProject.conf)
 				log ".config/QtProject.conf skipped (app state)"
 				;;
+			chromium-theme)
+				log ".config/chromium-theme handled separately"
+				;;
 			*)
-				install_path "$item" "$HOME/.config/$name"
+				actual_mode=$MODE
+				case " $THEME_MANAGED_CONFIG_DIRS " in
+					*" $name "*) [ "$actual_mode" = link ] && actual_mode=copy ;;
+				esac
+				install_path "$item" "$HOME/.config/$name" "$actual_mode"
 				log ".config/$name"
 				;;
 		esac
@@ -1658,22 +1721,51 @@ install_configs() {
 		done
 	fi
 
+	# Vim config (separate repo). Existing ~/.vim is left untouched.
+	if [ "${OPT_OUT[vim-config]:-0}" -eq 1 ]; then
+		log "[opt-out] skipping vim config"
+	elif [ -f "$HOME/.vim/vimrc" ]; then
+		log "~/.vim already exists (left as-is)"
+	elif [ -d "$HOME/.vim" ] && [ -n "$(ls -A "$HOME/.vim" 2>/dev/null)" ]; then
+		warn "~/.vim exists but has no vimrc; leaving it alone"
+	elif [ "$DRY_RUN" -eq 1 ]; then
+		log "[dry-run] would clone $VIM_CONFIG_REPO -> ~/.vim"
+	elif command -v git >/dev/null 2>&1; then
+		if git clone --quiet "$VIM_CONFIG_REPO" "$HOME/.vim" 2>/dev/null; then
+			git -C "$HOME/.vim" submodule update --init --recursive --quiet 2>/dev/null || warn "vim-config submodules failed; run: git -C ~/.vim submodule update --init --recursive"
+			if command -v vim >/dev/null 2>&1; then
+				vim -es -c 'helptags ALL' -c 'qa!' </dev/null >/dev/null 2>&1 || true
+			fi
+			ok "cloned vim-config into ~/.vim"
+		else
+			warn "could not clone vim-config ($VIM_CONFIG_REPO); clone it manually"
+		fi
+	else
+		warn "git not found; skipping vim config clone"
+	fi
+
+	# Pi themes (user settings/packages are never overwritten).
+	if [ -d "$RICE_DIR/.pi/agent/themes" ]; then
+		ensure_dir "$HOME/.pi/agent/themes"
+		for f in "$RICE_DIR"/.pi/agent/themes/*.json; do
+			[ -e "$f" ] || continue
+			install_path "$f" "$HOME/.pi/agent/themes/$(basename "$f")"
+		done
+		log ".pi/agent/themes (user settings kept)"
+	fi
+
 	# Chromium theme (not auto-installed into profile)
 	if [ "${OPT_OUT[chromium-theme]:-0}" -eq 1 ]; then
 		log "[opt-out] skipping chromium theme"
-	elif [ -d "$RICE_DIR/.config/chromium-theme/void-dark" ]; then
+	elif [ -d "$RICE_DIR/.config/chromium-theme/rice" ]; then
 		if [ "$DRY_RUN" -eq 1 ]; then
-			log "[dry-run] would install chromium theme to ~/.local/share/chromium-themes/void-dark"
+			log "[dry-run] would install chromium theme to ~/.local/share/chromium-themes/rice"
 		else
+			# Always copy: rice regenerates manifest.json here on every switch.
 			ensure_dir "$HOME/.local/share/chromium-themes"
-			if [ "$MODE" = "link" ]; then
-				rm -rf "$HOME/.local/share/chromium-themes/void-dark"
-				ln -s "$RICE_DIR/.config/chromium-theme/void-dark" "$HOME/.local/share/chromium-themes/void-dark"
-			else
-				rm -rf "$HOME/.local/share/chromium-themes/void-dark"
-				cp -a "$RICE_DIR/.config/chromium-theme/void-dark" "$HOME/.local/share/chromium-themes/void-dark"
-			fi
-			log "chromium theme -> ~/.local/share/chromium-themes/void-dark (load via chrome://extensions)"
+			rm -rf "$HOME/.local/share/chromium-themes/rice"
+			cp -a "$RICE_DIR/.config/chromium-theme/rice" "$HOME/.local/share/chromium-themes/rice"
+			log "chromium theme -> ~/.local/share/chromium-themes/rice (load via chrome://extensions)"
 		fi
 	fi
 }
@@ -1825,6 +1917,13 @@ post_install() {
 		printf '\n  backup: %s\n' "$BACKUP_DIR"
 		printf '  restore: %s --restore %q\n' "$SETUP_PATH" "$BACKUP_DIR"
 	fi
+	local theme_now=
+	if [ -r "$HOME/.local/state/rice/current" ]; then
+		theme_now=$(head -n 1 "$HOME/.local/state/rice/current" 2>/dev/null || true)
+	fi
+	if [ -n "$theme_now" ]; then
+		printf '  theme: %s (switch with: rice theme <name>)\n' "$theme_now"
+	fi
 	printf '\n  log out and back in, then start mango from tty1.\n'
 	if [ -e "$HOME/.keybinds" ]; then
 		printf '  keybinds: %s\n' "$HOME/.keybinds"
@@ -1844,9 +1943,15 @@ install_rice_theme() {
 		warn "rice theme helper not found; skipped"
 		return 0
 	fi
+	local theme=$THEME_NAME state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/rice" current=
+	if [ -z "$theme" ] && [ -r "$state_dir/current" ]; then
+		current=$(head -n 1 "$state_dir/current" 2>/dev/null || true)
+		[ -n "$current" ] && theme=$current
+	fi
+	[ -n "$theme" ] || theme=void-dark
 	if [ "$DRY_RUN" -eq 1 ]; then
 		log "[dry-run] would copy themes/ and templates/ to ~/.config/rice/builtin"
-		log "[dry-run] would run: rice theme void-dark --no-reload"
+		log "[dry-run] would run: rice theme $theme --no-reload"
 		return 0
 	fi
 	ensure_dir "$HOME/.config/rice/builtin"
@@ -1854,10 +1959,10 @@ install_rice_theme() {
 	cp -a "$RICE_DIR/themes" "$HOME/.config/rice/builtin/themes"
 	cp -a "$RICE_DIR/templates" "$HOME/.config/rice/builtin/templates"
 	log "~/.config/rice/builtin (themes, templates)"
-	if "$HOME/.local/bin/rice" theme void-dark --no-reload >/dev/null 2>&1; then
-		ok "rice theme void-dark applied"
+	if "$HOME/.local/bin/rice" theme "$theme" --no-reload >/dev/null 2>&1; then
+		ok "rice theme '$theme' applied"
 	else
-		warn "rice theme apply failed; run: rice theme void-dark"
+		warn "rice theme '$theme' failed; run: rice theme $theme"
 	fi
 }
 
