@@ -158,6 +158,12 @@ GROUP_SESSION=(
 	xdg-user-dirs
 )
 
+GROUP_ZSH=(
+	zsh
+	zsh-autosuggestions
+	zsh-syntax-highlighting
+)
+
 GROUP_CLI=(
 	zsh
 	zsh-autosuggestions
@@ -458,7 +464,7 @@ Components (all selected by default):
   --components=LIST       comma list: configs,packages,system,font,wallpaper,gsettings,opencode
 
 Package groups (all selected by default):
-  --package-groups=LIST   comma list: core,session,cli,theme,apps,extras
+  --package-groups=LIST   comma list: core,session,zsh,cli,theme,apps,extras
 
 System actions:
   --no-udev               skip udev rules and immediate device permissions
@@ -473,7 +479,7 @@ Other:
   --restore DIR           restore a rice-backup directory instead of installing
   --backup-dir DIR        write the backup to DIR instead of ~/rice-backup-<stamp>
   --no-backup             do not create a backup (not recommended)
-  --theme=NAME            theme to apply after install (default: keep current, else void-dark)
+  --theme=NAME            theme to apply after install (default: keep current, else woodland)
   --no-color              plain output
   -h, --help              this help
 
@@ -600,7 +606,7 @@ set_package_groups_from_csv() {
 		item=${item//[[:space:]]/}
 		[ -n "$item" ] || continue
 		case "$item" in
-			core|session|cli|theme|apps|extras) valid+=("$item") ;;
+			core|session|zsh|cli|theme|apps|extras) valid+=("$item") ;;
 			*) die "unknown package group: $item" ;;
 		esac
 	done
@@ -797,6 +803,7 @@ group_packages() {
 	case "$1" in
 		core) printf '%s\n' "${GROUP_CORE[@]}" ;;
 		session) printf '%s\n' "${GROUP_SESSION[@]}" ;;
+		zsh) printf '%s\n' "${GROUP_ZSH[@]}" ;;
 		cli) printf '%s\n' "${GROUP_CLI[@]}" ;;
 		theme) printf '%s\n' "${GROUP_THEME[@]}" ;;
 		apps) printf '%s\n' "${GROUP_APPS[@]}" ;;
@@ -817,6 +824,7 @@ menu_package_groups() {
 		"Package groups" \
 		$'core\tCore desktop — mango, waybar, foot, fuzzel, dunst, clipboard, screenshots ('"$(group_count core)"' pkgs)' \
 		$'session\tSession/system — pipewire, bluez, portals, seatd, Qt/GTK deps ('"$(group_count session)"' pkgs)' \
+		$'zsh\tZsh only — zsh, zsh-autosuggestions, zsh-syntax-highlighting ('"$(group_count zsh)"' pkgs)' \
 		$'cli\tCLI/tools — zsh, fzf, git, vim, yazi, shellcheck, btop, cmus, py ('"$(group_count cli)"' pkgs)' \
 		$'theme\tTheming/fonts — Qt, Arc, Papirus, Nerd Font symbols ('"$(group_count theme)"' pkgs)' \
 		$'apps\tApps — chromium, imv, mpv, zathura, network/audio GUIs ('"$(group_count apps)"' pkgs)' \
@@ -1948,7 +1956,7 @@ install_rice_theme() {
 		current=$(head -n 1 "$state_dir/current" 2>/dev/null || true)
 		[ -n "$current" ] && theme=$current
 	fi
-	[ -n "$theme" ] || theme=void-dark
+	[ -n "$theme" ] || theme=woodland
 	if [ "$DRY_RUN" -eq 1 ]; then
 		log "[dry-run] would copy themes/ and templates/ to ~/.config/rice/builtin"
 		log "[dry-run] would run: rice theme $theme --no-reload"

@@ -33,7 +33,7 @@ STATE_DIR="${RICE_STATE_DIR:-${XDG_STATE_HOME:-$HOME_DIR/.local/state}/rice}"
 CACHE_DIR="${RICE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME_DIR/.cache}/rice}"
 ACTIVE_DIR="$CONFIG_DIR/active"
 USER_THEMES="$CONFIG_DIR/themes"
-DEFAULT_THEME="${RICE_DEFAULT_THEME:-void-dark}"
+DEFAULT_THEME="${RICE_DEFAULT_THEME:-woodland}"
 
 # Repo checkout mode: `.local/bin/rice` next to themes/ and templates/.
 # Installed mode: setup.sh copies themes/templates to ~/.config/rice/builtin.

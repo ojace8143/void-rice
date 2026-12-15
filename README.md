@@ -72,7 +72,7 @@ menu:
 ./setup.sh --no-wallpaper
 ./setup.sh --no-gsettings
 ./setup.sh --components=configs,packages,font
-./setup.sh --theme=woodland    # theme to apply (default: keep current, else void-dark)
+./setup.sh --theme=woodland    # theme to apply (default: keep current, else woodland)
 ./setup.sh --no-vim-config     # skip cloning vim-config into ~/.vim
 ```
 
@@ -132,10 +132,11 @@ Web page content styling is not affected — use Dark Reader if desired.
 ### package groups
 
 ```sh
-./setup.sh --package-groups=core,session,cli,theme,apps,extras
+./setup.sh --package-groups=core,session,zsh,cli,theme,apps,extras
 ```
 
 - **core** — mango, waybar, dunst, foot, fuzzel, screenshots, clipboard, media keys, OSD.
+- **zsh** — zsh, zsh-autosuggestions, zsh-syntax-highlighting (the zsh-only group).
 - **session** — pipewire, bluez, portals, seatd, Qt/GTK deps, `pactl`, `notify-send`.
 - **cli** — zsh, fzf, git, vim, yazi, shellcheck, btop, cmus, ripgrep, fd, zoxide, eza, bat, python3.
 - **theme** — Qt5/Qt6, Qt Wayland, Arc, Papirus, Nerd Font symbols, Noto emoji, DejaVu.
