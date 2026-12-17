@@ -34,8 +34,8 @@
   },
 
   "clock": {
-    "format": "\uf017  {:%a %d %b  %H:%M}",
-    "tooltip-format": "{:%Y-%m-%d %H:%M}"
+    "format": "\uf017  {:%a %d %b  %I:%M %p}",
+    "tooltip-format": "{:%Y-%m-%d %I:%M %p}"
   },
 
   "bluetooth": {
